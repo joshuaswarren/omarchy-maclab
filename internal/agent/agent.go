@@ -1036,6 +1036,11 @@ func (a *Agent) exec(ctx context.Context, c api.Command) (any, *afterAck, error)
 	case api.CmdBootMacOS:
 		after, err := a.bootMacOS(ctx)
 		return nil, after, err
+	case api.CmdImageFlash:
+		return a.imageFlash(ctx, c, fetch)
+	case api.CmdImageHarvest:
+		res, err := a.imageHarvest(ctx, c)
+		return res, nil, err
 	case api.CmdCandidateResolve, api.CmdCandidateStage, api.CmdCandidateCheck, api.CmdCandidateResult, api.CmdCandidateCleanup:
 		res, err := a.candidate(ctx, c)
 		return res, nil, err

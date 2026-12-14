@@ -2409,6 +2409,11 @@ func (s *Server) submitLocked(v *dev, by Person, spec api.JobSpec, retryOf strin
 			return nil, 400, fmt.Errorf("test name %q must be non-empty with no slashes or spaces", t.Name)
 		}
 	}
+	if spec.Image != nil {
+		if code, err := s.validateImageJob(by, v, spec, v.snapshot()); err != nil {
+			return nil, code, err
+		}
+	}
 	if why := needsFull(spec); why != "" {
 		if err := s.mayDo(callerFor(maintainer), v, actScript(why)); err != nil {
 			return nil, 403, err

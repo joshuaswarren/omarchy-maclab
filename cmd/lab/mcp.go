@@ -257,6 +257,90 @@ func newMCP(c *client.Client) *mcp.Server {
 			return submitAndWait(ctx, c, spec, a.WaitSec, text)
 		})
 
+	type imageArg struct {
+		Device                 string   `json:"device"`
+		Channel                string   `json:"channel,omitempty" jsonschema:"release channel: stable, rc, or edge"`
+		ImageURL               string   `json:"image_url,omitempty" jsonschema:"direct HTTPS URL to an os-package.zip (requires sha256)"`
+		SHA256                 string   `json:"sha256,omitempty" jsonschema:"pinned 64-hex SHA-256 of the image zip"`
+		ImagePath              string   `json:"image_path,omitempty" jsonschema:"local os-package.zip path to upload to labd CAS"`
+		ImageArtifact          string   `json:"image_artifact,omitempty" jsonschema:"already uploaded 64-hex CAS artifact sha256"`
+		Lane                   string   `json:"lane,omitempty" jsonschema:"Omarchy lane written to omarchy/install.conf (stable, rc, or edge)"`
+		MetadataURL            string   `json:"metadata_url,omitempty" jsonschema:"optional installer_data.json URL"`
+		MetadataSHA256         string   `json:"metadata_sha256,omitempty" jsonschema:"optional installer_data.json 64-hex SHA-256"`
+		Tests                  []string `json:"tests,omitempty" jsonschema:"builtin tests to run on Slot B"`
+		GUITests               []string `json:"gui_tests,omitempty" jsonschema:"builtin GUI tests to run in Slot B's Wayland session (e.g. gui-smoke, bench, omarchy-m-test)"`
+		Scripts                []string `json:"scripts,omitempty" jsonschema:"local paths to shell scripts to upload and run on Slot B"`
+		GUIScripts             []string `json:"gui_scripts,omitempty" jsonschema:"local paths to shell scripts to run in Slot B's Wayland session"`
+		Payload                []string `json:"payload,omitempty" jsonschema:"files for script tests under $MACLAB_IN, NAME=PATH or NAME=SHA256"`
+		RunDeadlineSec         int      `json:"run_deadline_sec,omitempty" jsonschema:"hard safety ceiling in seconds before Slot B forces reboot (default 900)"`
+		WatchdogOpenTimeoutSec int      `json:"watchdog_open_timeout_sec,omitempty" jsonschema:"watchdog.open_timeout seconds appended to Slot B limine.conf (default 180)"`
+		ForceStub              bool     `json:"force_stub,omitempty" jsonschema:"bypass Slot B stub supported_fw compatibility check (bring-up hardware)"`
+		AllowNoOOB             bool     `json:"allow_no_oob,omitempty" jsonschema:"allow flashing an uncabled Lab-owned Mac without an oobd Sighting"`
+		CopyWiFi               bool     `json:"copy_wifi,omitempty" jsonschema:"copy NetworkManager Wi-Fi profiles (never labd secrets) to Slot B"`
+		NoGUI                  bool     `json:"no_gui,omitempty" jsonschema:"skip disposable GUI user provisioning on Slot B"`
+		WaitSec                int      `json:"wait_sec,omitempty" jsonschema:"seconds to wait before returning (0 returns queued job immediately)"`
+	}
+	mcp.AddTool(s, &mcp.Tool{Name: "lab_image", Description: "Flash a full Omarchy OS image onto Slot B of a leased Lab-owned Mac (Maintainers only), boot it once offline with hardware watchdog protection, run tests (including GUI/bench/omarchy-m-test), and harvest results and logs from Slot B @log. Requires your own active Lease on the Mac and an oobd Sighting unless allow_no_oob is set. Never allowed on a Volunteer's Mac. Use lab_wait for completion and lab_logs for harvested Slot B files."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, a imageArg) (*mcp.CallToolResult, any, error) {
+			up := *c
+			up.UploadFor = a.Device
+			src := api.ImageSource{
+				Channel:        a.Channel,
+				URL:            a.ImageURL,
+				SHA256:         a.SHA256,
+				Artifact:       a.ImageArtifact,
+				Lane:           a.Lane,
+				MetadataURL:    a.MetadataURL,
+				MetadataSHA256: a.MetadataSHA256,
+			}
+			if a.ImagePath != "" {
+				sha, err := up.Upload(ctx, a.ImagePath)
+				if err != nil {
+					return nil, nil, err
+				}
+				src.Artifact = sha
+			}
+			if err := src.Validate(false); err != nil {
+				return nil, nil, err
+			}
+			spec := api.JobSpec{
+				Device: a.Device,
+				Holder: who,
+				Image: &api.ImageJobSpec{
+					Source:                 src,
+					RunDeadlineSec:         a.RunDeadlineSec,
+					WatchdogOpenTimeoutSec: a.WatchdogOpenTimeoutSec,
+					ForceStub:              a.ForceStub,
+					AllowNoOOB:             a.AllowNoOOB,
+					CopyWiFi:               a.CopyWiFi,
+					NoGUI:                  a.NoGUI,
+				},
+			}
+			for _, t := range a.Tests {
+				spec.Tests = append(spec.Tests, api.TestSpec{Name: t, Builtin: t})
+			}
+			for _, t := range a.GUITests {
+				spec.Tests = append(spec.Tests, api.TestSpec{Name: t, Builtin: t, GUI: true})
+			}
+			for i, list := range [][]string{a.Scripts, a.GUIScripts} {
+				for _, p := range list {
+					sha, err := up.Upload(ctx, p)
+					if err != nil {
+						return nil, nil, err
+					}
+					spec.Tests = append(spec.Tests, api.TestSpec{Name: strings.TrimSuffix(filepath.Base(p), filepath.Ext(p)), Script: sha, GUI: i == 1})
+				}
+			}
+			files, err := payloadFiles(ctx, &up, a.Payload)
+			if err != nil {
+				return nil, nil, err
+			}
+			if spec.Tests, err = withPayload(spec.Tests, files); err != nil {
+				return nil, nil, err
+			}
+			return submitAndWait(ctx, c, spec, a.WaitSec, text)
+		})
+
 	mcp.AddTool(s, &mcp.Tool{Name: "lab_publish", Description: "Publish a finished job's omarchy-m-test report on the lab: a Maintainer any job's, an M team member their own job's. Only a Known-good run on a packaged kernel qualifies; a test-kernel run is refused because it would be filed under the wrong kernel, and an Installed run is never published. A repeat answers Already uploaded with the report's link."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, a struct {
 			JobID string `json:"job_id"`

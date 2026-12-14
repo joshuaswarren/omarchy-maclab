@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -62,6 +63,16 @@ const usage = `lab-agent: the Mac side of Omarchy Mac Lab
   sudo lab-agent boot-macos-once [--volume NAME]
                                   boot macOS once for the macOS run labd queued (asahi-bless --next): refused,
                                   changing nothing, when none is queued; the boot after returns to Omarchy
+  sudo lab-agent ab-prep [--check|--apply]
+                                  check or apply one-time Slot A UUID/initramfs isolation for A/B image testing
+  sudo lab-agent ab-setup [--esp-partuuid UUID] [--boot-partuuid UUID] [--root-partuuid UUID] [--slot-b-index N]
+                                  discover and pin Slot B partitions and stub binding in /etc/maclab/ab.json
+  sudo lab-agent ab-flash [--channel stable|rc|edge | --url URL --sha256 HEX | --zip PATH] [--lane L]
+        [--test NAME] [--gui-test NAME] [--no-gui] [--copy-wifi] [--force-stub] [--no-reboot]
+                                  flash Slot B with an Omarchy OS image, stage the offline test overlay, arm
+                                  asahi-bless --next, and reboot into Slot B
+  sudo lab-agent ab-harvest [--run-id ID] [--out DIR] [--json]
+                                  mount Slot B @log read-only and collect results, screenshots, and journal
   sudo lab-agent preflight        what makes this Mac unsafe to test on
   sudo lab-agent known-good       the kernel setup would record as known-good (read-only)
   lab-agent run                   the daemon (started by lab-agent.service)
@@ -69,6 +80,12 @@ const usage = `lab-agent: the Mac side of Omarchy Mac Lab
   lab-agent lab-boot-lock         lock that session at once
   lab-agent lab-boot-deadlines    reboot a Lab boot that misses its deadline (started early in boot by
                                   maclab-lab-boot-deadlines.service)
+  lab-agent ab-deadline           hold the hardware watchdog and enforce the hard reboot ceiling on a Slot B
+                                  A/B image boot (started by maclab-ab-deadline.service)
+  lab-agent ab-provision          create the disposable GUI test user and configure SDDM autologin on a Slot B
+                                  A/B image boot (started by maclab-ab-provision.service)
+  lab-agent ab-run                run the staged offline tests on Slot B, write results to @log, and reboot
+                                  back to Slot A (started by maclab-ab-runner.service)
   lab-agent guard [--start]       return to the previous lab-agent when a new one does not run well (run by
                                   systemd from the previous lab-agent: lab-agent.service and lab-agent-guard.timer)
   lab-agent sim --server .. --token ..   a simulated Mac, to try the lab without hardware
@@ -210,6 +227,146 @@ func main() {
 		}
 	case "lab-boot-deadlines":
 		err = agent.EnforceLabBootDeadlines(ctx, "/var/lib/maclab")
+	case "ab-prep":
+		checkOnly := fs.Bool("check", false, "exit non-zero if Slot A is not isolated")
+		apply := fs.Bool("apply", false, "re-UUID Slot A ESP and /boot, update /etc/fstab, and strip omarchy-mac-encrypt")
+		fs.Parse(os.Args[2:])
+		_, err = agent.PrepSlotA(ctx, agent.ABPrepOptions{
+			CheckOnly: *checkOnly,
+			Apply:     *apply,
+			Log:       func(f string, a ...any) { fmt.Printf("  "+f+"\n", a...) },
+		})
+	case "ab-setup":
+		cfgPath := fs.String("config", agent.ABConfigPath, "path to write ab.json")
+		espPU := fs.String("esp-partuuid", "", "Slot B ESP PARTUUID (auto-discovered when omitted)")
+		bootPU := fs.String("boot-partuuid", "", "Slot B Boot PARTUUID (auto-discovered when omitted)")
+		rootPU := fs.String("root-partuuid", "", "Slot B Root PARTUUID (auto-discovered when omitted)")
+		slotAIdx := fs.String("slot-a-index", "", "Slot A asahi-bless index (defaults to starred default)")
+		slotBIdx := fs.String("slot-b-index", "", "Slot B asahi-bless index (auto-discovered when omitted)")
+		stage1 := fs.String("stage1", "", "Stage 1 mode: raw or macho (auto-detected from chip_id)")
+		fs.Parse(os.Args[2:])
+		if os.Geteuid() != 0 {
+			err = fmt.Errorf("ab-setup must run as root")
+			break
+		}
+		_, err = agent.SetupAB(ctx, agent.ABSetupOptions{
+			ConfigPath:   *cfgPath,
+			ESPPartUUID:  *espPU,
+			BootPartUUID: *bootPU,
+			RootPartUUID: *rootPU,
+			SlotAIndex:   *slotAIdx,
+			SlotBIndex:   *slotBIdx,
+			Stage1Mode:   *stage1,
+			Log:          func(f string, a ...any) { fmt.Printf("  "+f+"\n", a...) },
+		})
+	case "ab-flash":
+		cfgPath := fs.String("config", agent.ABConfigPath, "path to ab.json")
+		channel := fs.String("channel", "", "release channel: stable, rc, or edge")
+		imageURL := fs.String("url", "", "direct HTTPS URL to an os-package.zip")
+		sha := fs.String("sha256", "", "pinned 64-hex SHA-256 of the image zip")
+		zipPath := fs.String("zip", "", "local path to an os-package.zip")
+		lane := fs.String("lane", "", "Omarchy lane for install.conf (stable, rc, edge)")
+		metaURL := fs.String("metadata-url", "", "optional installer_data.json URL")
+		metaSHA := fs.String("metadata-sha256", "", "optional installer_data.json SHA-256")
+		var tests, guiTests stringListFlag
+		fs.Var(&tests, "test", "builtin test name to run on Slot B (repeatable)")
+		fs.Var(&guiTests, "gui-test", "GUI builtin test name to run on Slot B (repeatable)")
+		noGUI := fs.Bool("no-gui", false, "skip disposable GUI user provisioning and desktop session wait")
+		copyWiFi := fs.Bool("copy-wifi", false, "copy NetworkManager Wi-Fi profiles (never labd secrets) to Slot B")
+		forceStub := fs.Bool("force-stub", false, "bypass Slot B stub supported_fw compatibility check (bring-up hardware)")
+		deadline := fs.Int("deadline", 900, "hard safety ceiling in seconds before Slot B forces reboot")
+		wdOpen := fs.Int("watchdog-open-timeout", 180, "watchdog.open_timeout seconds appended to Slot B limine.conf")
+		noReboot := fs.Bool("no-reboot", false, "arm asahi-bless --next without rebooting immediately")
+		fs.Parse(os.Args[2:])
+		if os.Geteuid() != 0 {
+			err = fmt.Errorf("ab-flash must run as root")
+			break
+		}
+		var specs []api.TestSpec
+		for _, name := range tests {
+			specs = append(specs, api.TestSpec{Name: name, Builtin: name})
+		}
+		for _, name := range guiTests {
+			specs = append(specs, api.TestSpec{Name: name, Builtin: name, GUI: true})
+		}
+		flasher := &agent.ABFlasher{
+			ConfigPath: *cfgPath,
+			WorkDir:    "/var/lib/maclab",
+			AllowLocal: true,
+			Log:        func(f string, a ...any) { fmt.Printf("  "+f+"\n", a...) },
+		}
+		var res *api.ImageFlashResult
+		res, err = flasher.Flash(ctx, "", api.ImageFlashArgs{
+			Source: api.ImageSource{
+				Channel:        *channel,
+				URL:            *imageURL,
+				SHA256:         *sha,
+				LocalPath:      *zipPath,
+				Lane:           *lane,
+				MetadataURL:    *metaURL,
+				MetadataSHA256: *metaSHA,
+			},
+			Tests:                  specs,
+			RunDeadlineSec:         *deadline,
+			WatchdogOpenTimeoutSec: *wdOpen,
+			ForceStub:              *forceStub,
+			CopyWiFi:               *copyWiFi,
+			NoGUI:                  *noGUI,
+		}, nil)
+		if err == nil {
+			b, _ := json.MarshalIndent(res, "", "  ")
+			fmt.Println(string(b))
+			if !*noReboot {
+				fmt.Println("Rebooting into Slot B...")
+				err = exec.Command("systemctl", "reboot").Run()
+			}
+		}
+	case "ab-harvest":
+		cfgPath := fs.String("config", agent.ABConfigPath, "path to ab.json")
+		runID := fs.String("run-id", "", "expected RunID (defaults to /var/lib/maclab/ab-active.json)")
+		outDir := fs.String("out", "", "directory to copy harvested Slot B artifacts and journal into")
+		asJSON := fs.Bool("json", false, "print JSON result")
+		fs.Parse(os.Args[2:])
+		if os.Geteuid() != 0 {
+			err = fmt.Errorf("ab-harvest must run as root")
+			break
+		}
+		harvester := &agent.ABHarvester{
+			ConfigPath: *cfgPath,
+			WorkDir:    "/var/lib/maclab",
+		}
+		var res *api.ImageHarvestResult
+		res, err = harvester.Harvest(ctx, *runID, *outDir)
+		if err == nil {
+			if *asJSON {
+				b, _ := json.MarshalIndent(res, "", "  ")
+				fmt.Println(string(b))
+			} else {
+				fmt.Printf("run_id=%s reached_slot_b=%v kernel=%s dt_esp=%s encrypt=%s first_boot=%v boot_check=%v desktop=%v failed_units=%d\n",
+					res.RunID, res.ReachedSlotB, res.Kernel, res.DTEspPartUUID, res.EncryptPhase, res.FirstBootDone, res.BootCheckOK, res.DesktopReady, len(res.FailedUnits))
+				if res.Error != "" {
+					fmt.Printf("error: %s\n", res.Error)
+				}
+				for _, t := range res.Tests {
+					fmt.Printf("  test %-20s passed=%v exit=%d timed_out=%v sec=%.1f\n", t.Name, t.Passed, t.ExitCode, t.TimedOut, t.Seconds)
+				}
+				if len(res.Files) > 0 {
+					fmt.Printf("files (%d): %s\n", len(res.Files), strings.Join(res.Files, ", "))
+				}
+			}
+		}
+	case "ab-deadline":
+		spec := fs.String("spec", "", "path to Slot B run.json")
+		fs.Parse(os.Args[2:])
+		err = agent.RunABDeadline(ctx, *spec)
+	case "ab-provision":
+		spec := fs.String("spec", "", "path to Slot B run.json")
+		fs.Parse(os.Args[2:])
+		err = agent.RunABProvision(ctx, *spec)
+	case "ab-run":
+		spec := fs.String("spec", "", "path to Slot B run.json")
+		fs.Parse(os.Args[2:])
+		err = agent.RunABTests(ctx, *spec)
 	case "lab-boot-session", "lab-boot-lock":
 		var cfg *agent.Config
 		if cfg, err = agent.LoadConfig(agent.ConfigPath); err == nil {
@@ -332,4 +489,14 @@ func confirmLeaving() bool {
 	var answer string
 	fmt.Scanln(&answer)
 	return strings.EqualFold(strings.TrimSpace(answer), "y") || strings.EqualFold(strings.TrimSpace(answer), "yes")
+}
+
+type stringListFlag []string
+
+func (s *stringListFlag) String() string { return strings.Join(*s, ",") }
+func (s *stringListFlag) Set(v string) error {
+	if v = strings.TrimSpace(v); v != "" {
+		*s = append(*s, v)
+	}
+	return nil
 }

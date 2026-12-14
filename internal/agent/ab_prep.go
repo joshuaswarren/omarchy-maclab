@@ -1,0 +1,337 @@
+package agent
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+const (
+	slotAIsolateMkinitcpioPath = "/etc/mkinitcpio.conf.d/99-slot-a-isolate.conf"
+	slotAIsolateMkinitcpioBody = "# Managed by lab-agent ab-prep: isolate Slot A from Slot B's stock OMARCHY_BOOT UUID.\nHOOKS=(${HOOKS[@]/omarchy-mac-encrypt/})\n"
+
+	slotADefaultESPUUID  = "4F4D-58A1"
+	slotADefaultESPFATID = "4f4d58a1"
+	slotADefaultESPLabel = "CTRL_ESP"
+
+	slotADefaultBootUUID  = "4f4d5801-424f-4f54-8000-0000000000a1"
+	slotADefaultBootLabel = "CTRL_BOOT"
+)
+
+// ABPrepOptions controls `lab-agent ab-prep`.
+type ABPrepOptions struct {
+	RootDir   string // "/" except in unit tests
+	CheckOnly bool
+	Apply     bool
+	Log       func(string, ...any)
+}
+
+// ABPrepStatus summarizes whether Slot A is safely isolated from Omarchy's
+// stock fixed filesystem UUIDs.
+type ABPrepStatus struct {
+	ESPUUID            string
+	BootUUID           string
+	RootUUID           string
+	ESPDevice          string
+	BootDevice         string
+	RootDevice         string
+	ESPIsolated        bool
+	BootIsolated       bool
+	RootIsolated       bool
+	FstabClean         bool
+	MkinitcpioIsolated bool
+	Problems           []string
+	OfflineRootSteps   []string
+}
+
+// Isolated reports whether Slot A has no remaining UUID or hook conflicts with
+// a stock Omarchy image installed on Slot B.
+func (s ABPrepStatus) Isolated() bool {
+	return s.ESPIsolated && s.BootIsolated && s.RootIsolated && s.FstabClean && s.MkinitcpioIsolated && len(s.Problems) == 0
+}
+
+// InspectSlotAIsolation reads Slot A's current filesystem UUIDs, /etc/fstab,
+// and mkinitcpio drop-in without modifying anything.
+func InspectSlotAIsolation(ctx context.Context, rootDir string) (*ABPrepStatus, error) {
+	if rootDir == "" {
+		rootDir = "/"
+	}
+	parts, err := listBlockPartitions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return inspectSlotAFromParts(rootDir, parts), nil
+}
+
+func inspectSlotAFromParts(rootDir string, parts []lsblkDevice) *ABPrepStatus {
+	st := &ABPrepStatus{}
+	var walk func(d lsblkDevice, parentDev string)
+	walk = func(d lsblkDevice, parentDev string) {
+		dev := d.Path
+		if dev == "" {
+			dev = parentDev
+		}
+		for _, mp := range d.allMountPoints() {
+			switch mp {
+			case "/boot/efi":
+				st.ESPUUID = strings.TrimSpace(d.UUID)
+				st.ESPDevice = dev
+			case "/boot":
+				st.BootUUID = strings.TrimSpace(d.UUID)
+				st.BootDevice = dev
+			case "/":
+				st.RootUUID = strings.TrimSpace(d.UUID)
+				st.RootDevice = dev
+			}
+		}
+		for _, c := range d.Children {
+			walk(c, dev)
+		}
+	}
+	for _, p := range parts {
+		walk(p, p.Path)
+	}
+
+	st.ESPIsolated = st.ESPUUID != "" && !strings.EqualFold(st.ESPUUID, OmarchyStockESPUUID)
+	if !st.ESPIsolated {
+		st.Problems = append(st.Problems, fmt.Sprintf("/boot/efi uses stock Omarchy ESP UUID %s (%s)", OmarchyStockESPUUID, st.ESPDevice))
+	}
+	st.BootIsolated = st.BootUUID != "" && !strings.EqualFold(st.BootUUID, OmarchyStockBootUUID)
+	if !st.BootIsolated {
+		st.Problems = append(st.Problems, fmt.Sprintf("/boot uses stock Omarchy Boot UUID %s (%s)", OmarchyStockBootUUID, st.BootDevice))
+	}
+	st.RootIsolated = st.RootUUID != "" && !strings.EqualFold(st.RootUUID, OmarchyStockRootUUID)
+	if !st.RootIsolated {
+		st.Problems = append(st.Problems, fmt.Sprintf("/ uses stock Omarchy Root btrfs FSID %s (%s)", OmarchyStockRootUUID, st.RootDevice))
+		st.OfflineRootSteps = offlineRootFSIDSteps(st.RootDevice)
+	}
+
+	fstabPath := filepath.Join(rootDir, "etc/fstab")
+	if b, err := os.ReadFile(fstabPath); err == nil {
+		st.FstabClean = !fstabHasStockUUID(string(b))
+		if !st.FstabClean {
+			st.Problems = append(st.Problems, "/etc/fstab still references a stock Omarchy UUID (4F4D-5801 or 4f4d5801-*)")
+		}
+	} else {
+		st.Problems = append(st.Problems, fmt.Sprintf("could not read %s: %v", fstabPath, err))
+	}
+
+	dropinPath := filepath.Join(rootDir, strings.TrimPrefix(slotAIsolateMkinitcpioPath, "/"))
+	if b, err := os.ReadFile(dropinPath); err == nil && strings.Contains(string(b), "omarchy-mac-encrypt") {
+		st.MkinitcpioIsolated = true
+	} else {
+		st.Problems = append(st.Problems, fmt.Sprintf("%s is missing (Slot A initramfs still includes omarchy-mac-encrypt)", slotAIsolateMkinitcpioPath))
+	}
+
+	return st
+}
+
+func fstabHasStockUUID(fstab string) bool {
+	lower := strings.ToLower(fstab)
+	for _, line := range strings.Split(lower, "\n") {
+		t := strings.TrimSpace(line)
+		if t == "" || strings.HasPrefix(t, "#") {
+			continue
+		}
+		if strings.Contains(t, strings.ToLower(OmarchyStockESPUUID)) ||
+			strings.Contains(t, strings.ToLower(OmarchyStockBootUUID)) ||
+			strings.Contains(t, strings.ToLower(OmarchyStockRootUUID)) {
+			return true
+		}
+	}
+	return false
+}
+
+// RewriteFstabUUID replaces occurrences of oldUUID with newUUID (case-insensitive)
+// in non-comment lines of /etc/fstab.
+func RewriteFstabUUID(fstab, oldUUID, newUUID string) string {
+	lines := strings.Split(fstab, "\n")
+	oldLower := strings.ToLower(oldUUID)
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		idx := strings.Index(strings.ToLower(line), oldLower)
+		for idx >= 0 {
+			line = line[:idx] + newUUID + line[idx+len(oldUUID):]
+			next := strings.Index(strings.ToLower(line[idx+len(newUUID):]), oldLower)
+			if next < 0 {
+				break
+			}
+			idx = idx + len(newUUID) + next
+		}
+		lines[i] = line
+	}
+	return strings.Join(lines, "\n")
+}
+
+func offlineRootFSIDSteps(rootDev string) []string {
+	if rootDev == "" {
+		rootDev = "/dev/mapper/root"
+	}
+	return []string{
+		"Mounted btrfs root FSID cannot be changed online; from another boot (e.g. Slot B with init=/bin/bash):",
+		fmt.Sprintf("  1. If LUKS-encrypted, unlock Slot A: cryptsetup open /dev/nvme0n1pX slotA (else use %s directly)", rootDev),
+		"  2. Assign a unique FSID: btrfstune -f -u /dev/mapper/slotA",
+		"  3. Clear any stale btrfs log tree: btrfs rescue zero-log /dev/mapper/slotA",
+		"  4. Update Slot A /etc/fstab and limine.conf if they referenced root=UUID=" + OmarchyStockRootUUID + " (prefer root=/dev/mapper/root for LUKS or the new FSID).",
+	}
+}
+
+// PrepSlotA checks or applies one-time Slot A isolation so a stock Omarchy
+// image on Slot B can never collide with Slot A's ESP, Boot, or Root UUIDs.
+func PrepSlotA(ctx context.Context, o ABPrepOptions) (*ABPrepStatus, error) {
+	say := o.Log
+	if say == nil {
+		say = func(string, ...any) {}
+	}
+	rootDir := o.RootDir
+	if rootDir == "" {
+		rootDir = "/"
+	}
+
+	st, err := InspectSlotAIsolation(ctx, rootDir)
+	if err != nil {
+		return nil, err
+	}
+
+	if st.Isolated() {
+		say("Slot A is already isolated (ESP=%s, Boot=%s, Root=%s)", st.ESPUUID, st.BootUUID, st.RootUUID)
+		return st, nil
+	}
+
+	if o.CheckOnly || !o.Apply {
+		say("Slot A isolation status: NOT isolated")
+		for _, p := range st.Problems {
+			say("  - %s", p)
+		}
+		if len(st.OfflineRootSteps) > 0 {
+			for _, line := range st.OfflineRootSteps {
+				say("  %s", line)
+			}
+		}
+		if !o.CheckOnly {
+			say("Re-run with --apply to isolate ESP, /boot, /etc/fstab, and mkinitcpio on Slot A.")
+		}
+		if o.CheckOnly {
+			return st, fmt.Errorf("Slot A is not isolated (%d problem(s))", len(st.Problems))
+		}
+		return st, nil
+	}
+
+	if os.Geteuid() != 0 {
+		return st, fmt.Errorf("ab-prep --apply must run as root")
+	}
+
+	needLimineUpdate := false
+
+	// 1. Write mkinitcpio drop-in stripping omarchy-mac-encrypt (keeps sd-encrypt).
+	if !st.MkinitcpioIsolated {
+		dropin := filepath.Join(rootDir, strings.TrimPrefix(slotAIsolateMkinitcpioPath, "/"))
+		if err := os.MkdirAll(filepath.Dir(dropin), 0o755); err != nil {
+			return st, err
+		}
+		if err := replaceFile(dropin, []byte(slotAIsolateMkinitcpioBody)); err != nil {
+			return st, fmt.Errorf("write %s: %w", dropin, err)
+		}
+		say("wrote %s", slotAIsolateMkinitcpioPath)
+		needLimineUpdate = true
+	}
+
+	// 2. Re-UUID /boot/efi if it still has stock 4F4D-5801.
+	fstabPath := filepath.Join(rootDir, "etc/fstab")
+	fstabBytes, err := os.ReadFile(fstabPath)
+	if err != nil {
+		return st, fmt.Errorf("read %s: %w", fstabPath, err)
+	}
+	fstabText := string(fstabBytes)
+	fstabChanged := false
+
+	if !st.ESPIsolated && st.ESPDevice != "" {
+		say("re-UUIDing Slot A ESP %s -> %s (%s)", st.ESPDevice, slotADefaultESPUUID, slotADefaultESPLabel)
+		if out, err := exec.CommandContext(ctx, "umount", "/boot/efi").CombinedOutput(); err != nil {
+			return st, fmt.Errorf("umount /boot/efi: %v: %s", err, strings.TrimSpace(string(out)))
+		}
+		relabelErr := relabelFAT(ctx, st.ESPDevice, slotADefaultESPFATID, slotADefaultESPLabel)
+		if mout, merr := exec.CommandContext(ctx, "mount", st.ESPDevice, "/boot/efi").CombinedOutput(); merr != nil {
+			return st, fmt.Errorf("remount /boot/efi after relabel (%v): %v: %s", relabelErr, merr, strings.TrimSpace(string(mout)))
+		}
+		if relabelErr != nil {
+			return st, relabelErr
+		}
+		fstabText = RewriteFstabUUID(fstabText, OmarchyStockESPUUID, slotADefaultESPUUID)
+		fstabChanged = true
+		needLimineUpdate = true
+	}
+
+	// 3. Re-UUID /boot if it still has stock Omarchy Boot UUID.
+	if !st.BootIsolated && st.BootDevice != "" {
+		say("re-UUIDing Slot A /boot %s -> %s (%s)", st.BootDevice, slotADefaultBootUUID, slotADefaultBootLabel)
+		if out, err := exec.CommandContext(ctx, "umount", "/boot").CombinedOutput(); err != nil {
+			return st, fmt.Errorf("umount /boot: %v: %s", err, strings.TrimSpace(string(out)))
+		}
+		_, tuneErr := exec.CommandContext(ctx, "tune2fs", "-U", slotADefaultBootUUID, "-L", slotADefaultBootLabel, st.BootDevice).CombinedOutput()
+		if mout, merr := exec.CommandContext(ctx, "mount", st.BootDevice, "/boot").CombinedOutput(); merr != nil {
+			return st, fmt.Errorf("remount /boot after tune2fs (%v): %v: %s", tuneErr, merr, strings.TrimSpace(string(mout)))
+		}
+		if tuneErr != nil {
+			return st, fmt.Errorf("tune2fs %s: %w", st.BootDevice, tuneErr)
+		}
+		fstabText = RewriteFstabUUID(fstabText, OmarchyStockBootUUID, slotADefaultBootUUID)
+		fstabChanged = true
+		needLimineUpdate = true
+	}
+
+	if fstabChanged {
+		if err := replaceFile(fstabPath, []byte(fstabText)); err != nil {
+			return st, fmt.Errorf("update %s: %w", fstabPath, err)
+		}
+		say("updated /etc/fstab with isolated Slot A UUIDs")
+	}
+
+	if needLimineUpdate {
+		if _, err := exec.LookPath("limine-update"); err == nil {
+			say("rebuilding Slot A UKI with limine-update...")
+			if out, err := exec.CommandContext(ctx, "limine-update").CombinedOutput(); err != nil {
+				return st, fmt.Errorf("limine-update: %v: %s", err, lastLines(string(out), 20))
+			}
+			say("limine-update complete")
+		} else {
+			say("warning: limine-update not found on PATH; rebuild Slot A initramfs manually")
+		}
+	}
+
+	updated, err := InspectSlotAIsolation(ctx, rootDir)
+	if err != nil {
+		return st, err
+	}
+	if !updated.RootIsolated {
+		for _, line := range updated.OfflineRootSteps {
+			say("  %s", line)
+		}
+	}
+	return updated, nil
+}
+
+func relabelFAT(ctx context.Context, dev, fatIDHex, label string) error {
+	if _, err := exec.LookPath("mlabel"); err == nil {
+		if out, err := exec.CommandContext(ctx, "mlabel", "-N", fatIDHex, "-i", dev, "::"+label).CombinedOutput(); err != nil {
+			return fmt.Errorf("mlabel %s: %v: %s", dev, err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
+	if _, err := exec.LookPath("fatlabel"); err == nil {
+		if out, err := exec.CommandContext(ctx, "fatlabel", "-i", dev, fatIDHex).CombinedOutput(); err != nil {
+			return fmt.Errorf("fatlabel -i %s: %v: %s", dev, err, strings.TrimSpace(string(out)))
+		}
+		if out, err := exec.CommandContext(ctx, "fatlabel", dev, label).CombinedOutput(); err != nil {
+			return fmt.Errorf("fatlabel %s: %v: %s", dev, err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
+	return fmt.Errorf("neither mlabel (mtools) nor fatlabel (dosfstools) is installed to re-UUID %s", dev)
+}

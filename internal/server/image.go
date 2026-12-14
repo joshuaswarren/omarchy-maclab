@@ -1,0 +1,214 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/omacom/omarchy-maclab/internal/api"
+)
+
+const (
+	defaultImageRunDeadline = 900 * time.Second
+	imageFlashTimeout       = 30 * time.Minute
+	imageHarvestTimeout     = 5 * time.Minute
+)
+
+// validateImageJob enforces every admission and safety gate for an A/B OS
+// image job (spec.Image != nil):
+//   - Maintainers only (never M team or anonymous callers with accounts).
+//   - Lab-owned Macs only (never Volunteer Macs).
+//   - Exclusive active Lease held by the submitter.
+//   - Out-of-band Sighting required unless --allow-no-oob is set.
+//   - Valid ImageSource (no local_path; uploaded CAS artifact must exist).
+//   - No incompatible job specs (kernel, source, baseline, crash, mesa, etc.).
+func (s *Server) validateImageJob(by Person, v *dev, spec api.JobSpec, d api.Device) (int, error) {
+	im := spec.Image
+	if im == nil {
+		return 0, nil
+	}
+	if by.AccountID != 0 && !by.isMaintainer() {
+		return 403, errors.New("A/B image flashing is a Maintainer's to run")
+	}
+	if d.IsVolunteer() {
+		return 403, fmt.Errorf("A/B image flashing is only allowed on Lab-owned Macs, never on a Volunteer's Mac (%s)", d.Name)
+	}
+	if by.AccountID != 0 {
+		if !s.holdsLease(v, by) {
+			return 409, fmt.Errorf("A/B image flashing requires your own active Lease on %s (run `lab lease %s`)", d.Name, d.Name)
+		}
+	} else {
+		v.mu.Lock()
+		l := v.liveLeaseLocked()
+		v.mu.Unlock()
+		if l == nil {
+			return 409, fmt.Errorf("A/B image flashing requires an active Lease on %s (run `lab lease %s`)", d.Name, d.Name)
+		}
+		if spec.Holder != "" && l.Holder != spec.Holder {
+			return 409, fmt.Errorf("%s is leased by %s, not %s", d.Name, l.Who(), spec.Holder)
+		}
+	}
+	if spec.Kernel != "" || spec.Source != "" || spec.Baseline || spec.Crash != "" ||
+		spec.Mesa != nil || spec.Compare != nil || spec.Performance != nil ||
+		spec.InstalledManifest != "" || spec.MacOS != nil {
+		return 400, errors.New("an A/B image job cannot be combined with kernel, source, baseline, crash, mesa, compare, performance, installed, or macos options")
+	}
+	if err := im.Source.Validate(false); err != nil {
+		return 400, err
+	}
+	if im.Source.Artifact != "" {
+		if _, err := os.Stat(s.artifactPath(im.Source.Artifact)); err != nil {
+			return 400, fmt.Errorf("image artifact %s not uploaded", im.Source.Artifact)
+		}
+	}
+	if _, sighted := s.cables.of(d.Name); !sighted && !im.AllowNoOOB {
+		return 409, fmt.Errorf("%s has no Sighting: A/B image flashing rewrites Slot B's OS and boot chain and requires an out-of-band cable by default (prove its port with `lab reset %s --prove <port>`, or pass --allow-no-oob for an uncabled dev Mac)", d.Name, d.Name)
+	}
+	return 0, nil
+}
+
+// imageRun executes an A/B OS image job on a Lab-owned Mac:
+//  1. Sends CmdImageFlash to Slot A, which verifies safety invariants, flashes
+//     Slot B, stages the offline runner overlay, arms `asahi-bless --next`,
+//     acknowledges the result, and reboots into Slot B.
+//  2. Waits for Slot B to finish and automatically reboot back to Slot A.
+//     If Slot A does not return within the deadline and an OOB cable is
+//     present, triggers a hard reset (which returns to Slot A since the
+//     one-shot is already spent) so Slot B's `@log` can still be harvested.
+//  3. Sends CmdImageHarvest to Slot A to mount Slot B's `@log` read-only and
+//     upload structured results, screenshots, `bench.json`, and `journalctl -D`.
+func (r *jobRun) imageRun(ctx context.Context) (string, string) {
+	v, j := r.v, r.j
+	im := j.Spec.Image
+	runID := "ab-" + j.ID
+	oldBoot := v.snapshot().BootID
+
+	deadlineSec := im.RunDeadlineSec
+	if deadlineSec <= 0 {
+		deadlineSec = int(defaultImageRunDeadline / time.Second)
+	}
+	flashArgs := api.ImageFlashArgs{
+		RunID:                  runID,
+		Source:                 im.Source,
+		Tests:                  j.Spec.Tests,
+		BootTimeoutSec:         int(r.boot / time.Second),
+		RunDeadlineSec:         deadlineSec,
+		WatchdogOpenTimeoutSec: im.WatchdogOpenTimeoutSec,
+		ForceStub:              im.ForceStub,
+		CopyWiFi:               im.CopyWiFi,
+		NoGUI:                  im.NoGUI,
+	}
+
+	r.state(api.JobStaging)
+	r.ev("A/B image: flashing Slot B (%s lane, run %s)", im.Source.EffectiveLane(), runID)
+	var flashRes api.ImageFlashResult
+	if err := v.call(ctx, api.CmdImageFlash, j.ID, flashArgs, imageFlashTimeout, &flashRes); err != nil {
+		if errors.Is(err, errStageUnchanged) {
+			r.skipRestore = true
+			return api.OutcomeInfra, "image flash refused: " + strings.TrimPrefix(err.Error(), api.CmdImageFlash+": ")
+		}
+		return api.OutcomeInfra, "image flash failed: " + err.Error()
+	}
+	r.s.updateJob(j, func(j *api.Job) {
+		j.Result.Image = &api.ImageResult{Flash: &flashRes}
+	})
+	if flashRes.StubWarning != "" {
+		r.ev("A/B image: %s", flashRes.StubWarning)
+	}
+	r.ev("A/B image: flashed Slot B in %.1fs (sha256=%s, stage1=%s, slot_b=%s); rebooting into Slot B",
+		flashRes.FlashSeconds, short(flashRes.PayloadSHA256), flashRes.Stage1Mode, flashRes.SlotBIndex)
+
+	// Wait for Slot B to run offline and reboot back to Slot A (new BootID, not a lab entry).
+	r.state(api.JobBooting)
+	waitBudget := time.Duration(deadlineSec)*time.Second + 2*r.boot + 5*time.Minute
+	returnedToSlotA := func() bool {
+		return v.aliveLocked() && v.d.BootID != oldBoot && v.d.Health.JobTag == ""
+	}
+	usedOOBReset := false
+	if err := v.waitFor(ctx, waitBudget, returnedToSlotA); err != nil {
+		if ctx.Err() != nil {
+			return api.OutcomeCanceled, "canceled while waiting for Slot B to return to Slot A"
+		}
+		if v.noHardReset() == "" {
+			r.ev("A/B image: Slot A did not return within %s; sending OOB hard reset to return to Slot A", waitBudget)
+			if port, rerr := v.resetOOB(ctx); rerr == nil {
+				usedOOBReset = true
+				r.s.updateJob(j, func(j *api.Job) {
+					j.Result.Recovery = append(j.Result.Recovery, "oob hard reset ("+port+")")
+				})
+				if werr := v.waitFor(ctx, 2*r.boot+2*time.Minute, returnedToSlotA); werr != nil {
+					return api.OutcomeLostContact, fmt.Sprintf("Slot A did not return even after OOB hard reset (%s): %v", port, werr)
+				}
+			} else {
+				r.ev("A/B image: OOB hard reset failed: %v", rerr)
+				return api.OutcomeLostContact, "Slot A did not return from Slot B and OOB hard reset failed: " + rerr.Error()
+			}
+		} else {
+			return api.OutcomeLostContact, fmt.Sprintf("Slot A did not return from Slot B within %s (no OOB reset available): %v", waitBudget, err)
+		}
+	}
+
+	r.skipRestore = true // Slot A is back on its persistent default boot; no staged kernel to restore.
+	r.state(api.JobCollecting)
+	r.ev("A/B image: back on Slot A; harvesting Slot B @log for run %s", runID)
+
+	var harvestRes api.ImageHarvestResult
+	if err := v.call(ctx, api.CmdImageHarvest, j.ID, api.ImageHarvestArgs{RunID: runID}, imageHarvestTimeout, &harvestRes); err != nil {
+		return api.OutcomeInfra, "harvesting Slot B @log failed: " + err.Error()
+	}
+
+	r.s.updateJob(j, func(j *api.Job) {
+		if j.Result.Image == nil {
+			j.Result.Image = &api.ImageResult{Flash: &flashRes}
+		}
+		j.Result.Image.Harvest = &harvestRes
+		j.Result.Booted = harvestRes.ReachedSlotB
+		j.Result.BootKernel = harvestRes.Kernel
+		j.Result.BootCmdline = harvestRes.Cmdline
+		j.Result.BootSeconds = harvestRes.DurationSec
+		j.Result.Tests = append([]api.TestResult(nil), harvestRes.Tests...)
+		j.Result.Logs = append(j.Result.Logs, harvestRes.Files...)
+	})
+
+	if usedOOBReset {
+		return api.OutcomeCrashedOrHung, fmt.Sprintf("Slot B hung and required OOB hard reset (reached_slot_b=%v; see slotb/slotb-journal.txt)", harvestRes.ReachedSlotB)
+	}
+	if !harvestRes.ReachedSlotB {
+		why := harvestRes.Error
+		if why == "" {
+			why = "Slot B never wrote @log"
+		}
+		return api.OutcomeBootFailed, "Slot B failed to boot: " + why
+	}
+	if harvestRes.DeadlineHit {
+		return api.OutcomeCrashedOrHung, "Slot B hit its hard deadline and forced reboot: " + harvestRes.Error
+	}
+	if !harvestRes.FirstBootDone {
+		why := harvestRes.Error
+		if why == "" {
+			why = "omarchy-mac-first-boot did not complete"
+		}
+		return api.OutcomeBootFailed, "Slot B first-boot incomplete: " + why
+	}
+	if harvestRes.ProvisionError != "" {
+		return api.OutcomeTestsFailed, "Slot B GUI provisioning failed: " + harvestRes.ProvisionError
+	}
+	if harvestRes.Error != "" {
+		return api.OutcomeTestsFailed, "Slot B error: " + harvestRes.Error
+	}
+
+	var failed []string
+	for _, t := range harvestRes.Tests {
+		if !t.Passed && !t.Skipped {
+			failed = append(failed, t.Name)
+		}
+	}
+	if len(failed) > 0 {
+		return api.OutcomeTestsFailed, fmt.Sprintf("Slot B test(s) failed: %s (kernel %s, %s lane)", strings.Join(failed, ", "), harvestRes.Kernel, flashRes.Lane)
+	}
+	return api.OutcomePass, fmt.Sprintf("Slot B %s image passed (%s, %d test(s), desktop_ready=%v, boot_check=%v)",
+		flashRes.Lane, harvestRes.Kernel, len(harvestRes.Tests), harvestRes.DesktopReady, harvestRes.BootCheckOK)
+}

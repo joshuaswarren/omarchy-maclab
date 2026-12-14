@@ -1,0 +1,135 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/omacom/omarchy-maclab/internal/api"
+)
+
+func TestABHarvesterScenarios(t *testing.T) {
+	setupHarvester := func(t *testing.T, logRoot string, journal string, mounted bool) *ABHarvester {
+		t.Helper()
+		dir := t.TempDir()
+		cfgPath := filepath.Join(dir, "ab.json")
+		workDir := filepath.Join(dir, "work")
+		cfg := ABConfig{
+			Version:      1,
+			SlotAIndex:   "2",
+			SlotBIndex:   "3",
+			StubVGID:     "EF3AAD5E-0B1C-4B5C-BA85-F5CB8E2B1E08",
+			DeviceClass:  "j815ap",
+			ChipID:       0x8142,
+			Stage1Mode:   Stage1ModeMachO,
+			ESPPartUUID:  "191f1ccf-9e6f-4d2b-bcf8-58f55f8a3d92",
+			BootPartUUID: "4b0bb0c8-0649-47d1-927b-66ad2711115f",
+			RootPartUUID: "fa2cde06-09bb-40ee-b228-7287c6f835d7",
+		}
+		if err := SaveABConfig(cfgPath, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		_ = SaveABActiveState(workDir, ABActiveState{RunID: "ab-expected"})
+		return &ABHarvester{
+			ConfigPath: cfgPath,
+			WorkDir:    workDir,
+			PartDev:    func(pu string) string { return logRoot },
+			CheckMounted: func(pu string) (bool, string, error) {
+				if mounted {
+					return true, "/mnt/busy", nil
+				}
+				return false, "", nil
+			},
+			Mount: func(ctx context.Context, opts, dev, target string) error {
+				if opts != "ro,subvol=@log" {
+					t.Errorf("mount opts = %q, want ro,subvol=@log", opts)
+				}
+				return copyDirTree(logRoot, target)
+			},
+			Unmount: func(ctx context.Context, target string) error { return nil },
+			ReadJournal: func(ctx context.Context, journalDir string) ([]byte, error) {
+				return []byte(journal), nil
+			},
+		}
+	}
+
+	t.Run("happy path harvests result, screenshots, first-boot log, and journal", func(t *testing.T) {
+		logRoot := t.TempDir()
+		_ = os.MkdirAll(filepath.Join(logRoot, "maclab-ab/test-gui-smoke"), 0o755)
+		_ = os.MkdirAll(filepath.Join(logRoot, "journal/abc123"), 0o755)
+		want := api.ImageHarvestResult{
+			RunID:         "ab-expected",
+			ReachedSlotB:  true,
+			Kernel:        "7.3.0-14-1-ARCH",
+			DTEspPartUUID: "191f1ccf-9e6f-4d2b-bcf8-58f55f8a3d92",
+			EncryptPhase:  "declined",
+			FirstBootDone: true,
+			BootCheckOK:   true,
+			DesktopReady:  true,
+			Tests:         []api.TestResult{{Name: "gui-smoke", Passed: true}},
+		}
+		b, _ := json.Marshal(want)
+		_ = os.WriteFile(filepath.Join(logRoot, "maclab-ab/result.json"), b, 0o644)
+		_ = os.WriteFile(filepath.Join(logRoot, "maclab-ab/test-gui-smoke/screenshot.png"), []byte("png"), 0o644)
+		_ = os.WriteFile(filepath.Join(logRoot, "omarchy-mac-first-boot.log"), []byte("first-boot ok\n"), 0o644)
+
+		outDir := filepath.Join(t.TempDir(), "harvested")
+		h := setupHarvester(t, logRoot, "Dec 14 slotb systemd[1]: Reached target Graphical Interface.\n", false)
+		got, err := h.Harvest(context.Background(), "", outDir)
+		if err != nil {
+			t.Fatalf("Harvest: %v", err)
+		}
+		if !got.ReachedSlotB || !got.BootCheckOK || !got.DesktopReady || got.Error != "" {
+			t.Fatalf("unexpected harvest result: %+v", got)
+		}
+		for _, f := range []string{"result.json", "test-gui-smoke/screenshot.png", "omarchy-mac-first-boot.log", "slotb-journal.txt"} {
+			if _, err := os.Stat(filepath.Join(outDir, f)); err != nil {
+				t.Errorf("missing harvested file %s: %v", f, err)
+			}
+		}
+	})
+
+	t.Run("stale RunID rejected", func(t *testing.T) {
+		logRoot := t.TempDir()
+		_ = os.MkdirAll(filepath.Join(logRoot, "maclab-ab"), 0o755)
+		stale, _ := json.Marshal(api.ImageHarvestResult{RunID: "ab-old-run", ReachedSlotB: true, BootCheckOK: true})
+		_ = os.WriteFile(filepath.Join(logRoot, "maclab-ab/result.json"), stale, 0o644)
+
+		h := setupHarvester(t, logRoot, "", false)
+		got, err := h.Harvest(context.Background(), "ab-expected", t.TempDir())
+		if err != nil {
+			t.Fatalf("Harvest: %v", err)
+		}
+		if got.ReachedSlotB || !strings.Contains(got.Error, "stale run") {
+			t.Fatalf("expected stale run error, got %+v", got)
+		}
+	})
+
+	t.Run("early crash without result.json still harvests journal", func(t *testing.T) {
+		logRoot := t.TempDir()
+		_ = os.MkdirAll(filepath.Join(logRoot, "journal/abc123"), 0o755)
+		outDir := t.TempDir()
+
+		h := setupHarvester(t, logRoot, "kernel panic log line\n", false)
+		got, err := h.Harvest(context.Background(), "ab-expected", outDir)
+		if err != nil {
+			t.Fatalf("Harvest: %v", err)
+		}
+		if !got.ReachedSlotB || !strings.Contains(got.Error, "did not complete") {
+			t.Fatalf("unexpected result: %+v", got)
+		}
+		if b, err := os.ReadFile(filepath.Join(outDir, "slotb-journal.txt")); err != nil || !strings.Contains(string(b), "kernel panic") {
+			t.Fatalf("expected journal harvested, got %v %q", err, string(b))
+		}
+	})
+
+	t.Run("refuses harvest when Slot B root is mounted", func(t *testing.T) {
+		h := setupHarvester(t, t.TempDir(), "", true)
+		if _, err := h.Harvest(context.Background(), "ab-expected", t.TempDir()); err == nil {
+			t.Fatal("expected mounted refusal")
+		}
+	})
+}

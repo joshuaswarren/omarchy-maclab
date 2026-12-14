@@ -164,6 +164,9 @@ func needsFull(spec api.JobSpec) string {
 	if spec.Mesa != nil {
 		return "staged Mesa packages"
 	}
+	if spec.Image != nil {
+		return "flashing an Omarchy OS image onto Slot B"
+	}
 	for _, t := range spec.Tests {
 		switch {
 		case t.MaintainerScript() && t.GUI:

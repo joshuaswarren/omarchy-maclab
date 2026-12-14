@@ -1,0 +1,375 @@
+package agent
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/omacom/omarchy-maclab/internal/api"
+)
+
+func apiImageSourceChannel(catalogURL string) api.ImageSource {
+	return api.ImageSource{
+		Channel:    "edge",
+		CatalogURL: catalogURL,
+	}
+}
+
+func makeFakeImageZip(t *testing.T, dir string, members map[string][]byte) (string, string) {
+	t.Helper()
+	p := filepath.Join(dir, "omarchy-test-os-package.zip")
+	f, err := os.Create(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	for name, body := range members {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(b)
+	return p, hex.EncodeToString(sum[:])
+}
+
+type fakeABEnv struct {
+	rootDir   string
+	cfgPath   string
+	workDir   string
+	espDir    string
+	bootFile  string
+	rootFile  string
+	slotBRoot string
+	wifiDir   string
+	selfBin   string
+	zipPath   string
+	zipSHA    string
+	blessedTo string
+	cfg       ABConfig
+	vols      []blessVolume
+	mounted   map[string]string
+}
+
+func newFakeABEnv(t *testing.T, stubVersion string) *fakeABEnv {
+	t.Helper()
+	dir := t.TempDir()
+	e := &fakeABEnv{
+		rootDir:   dir,
+		cfgPath:   filepath.Join(dir, "ab.json"),
+		workDir:   filepath.Join(dir, "work"),
+		espDir:    filepath.Join(dir, "fake-esp"),
+		bootFile:  filepath.Join(dir, "fake-boot.img"),
+		rootFile:  filepath.Join(dir, "fake-root.img"),
+		slotBRoot: filepath.Join(dir, "fake-slotb-root"),
+		wifiDir:   filepath.Join(dir, "wifi"),
+		selfBin:   filepath.Join(dir, "fake-lab-agent"),
+		mounted:   map[string]string{},
+	}
+	e.cfg = ABConfig{
+		Version:      1,
+		SlotAIndex:   "2",
+		SlotBIndex:   "3",
+		StubVGID:     "EF3AAD5E-0B1C-4B5C-BA85-F5CB8E2B1E08",
+		DeviceClass:  "j815ap",
+		ChipID:       0x8142,
+		Stage1Mode:   Stage1ModeMachO,
+		ESPPartUUID:  "191f1ccf-9e6f-4d2b-bcf8-58f55f8a3d92",
+		BootPartUUID: "4b0bb0c8-0649-47d1-927b-66ad2711115f",
+		RootPartUUID: "fa2cde06-09bb-40ee-b228-7287c6f835d7",
+	}
+	if err := SaveABConfig(e.cfgPath, &e.cfg); err != nil {
+		t.Fatal(err)
+	}
+	e.vols = []blessVolume{
+		{Index: "1", Name: "Macintosh HD"},
+		{Index: "2", Name: "Omarchy", Default: true},
+		{Index: "3", Name: "Omarchy"},
+	}
+
+	// Populate fake Slot B ESP with preserved asahi/ + vendorfw/ and stale file.
+	_ = os.MkdirAll(filepath.Join(e.espDir, "asahi"), 0o755)
+	_ = os.MkdirAll(filepath.Join(e.espDir, "vendorfw"), 0o755)
+	stubJSON := `{"vgid":"EF3AAD5E-0B1C-4B5C-BA85-F5CB8E2B1E08","system_version":{"ProductVersion":"` + stubVersion + `","ProductBuildVersion":"25G83"},"manifest_info":{"device_class":"j815ap","chip_id":33090}}`
+	_ = os.WriteFile(filepath.Join(e.espDir, "asahi/stub_info.json"), []byte(stubJSON), 0o644)
+	_ = os.WriteFile(filepath.Join(e.espDir, "vendorfw/firmware.tar"), []byte("vendorfw-bytes"), 0o644)
+	_ = os.WriteFile(filepath.Join(e.espDir, "stale.txt"), []byte("must-be-cleaned"), 0o644)
+
+	// Pre-create fake block devices for boot and root.
+	_ = os.WriteFile(e.bootFile, []byte("old-boot"), 0o644)
+	_ = os.WriteFile(e.rootFile, []byte("old-root"), 0o644)
+	_ = os.MkdirAll(filepath.Join(e.slotBRoot, "var/lib/omarchy/provisioning"), 0o755)
+	_ = os.WriteFile(filepath.Join(e.slotBRoot, "var/lib/omarchy/provisioning/pending"), []byte("1\n"), 0o644)
+
+	_ = os.MkdirAll(e.wifiDir, 0o700)
+	_ = os.WriteFile(filepath.Join(e.wifiDir, "lab.nmconnection"), []byte("[connection]\nid=lab\n"), 0o600)
+	_ = os.WriteFile(e.selfBin, []byte("#!/bin/sh\necho fake-agent\n"), 0o755)
+
+	e.zipPath, e.zipSHA = makeFakeImageZip(t, dir, map[string][]byte{
+		"esp/EFI/BOOT/BOOTAA64.EFI":             []byte("efi-boot"),
+		"esp/EFI/Linux/omarchy_linux-aurora.efi": []byte("uki-bytes"),
+		"esp/limine.conf":                        []byte("/+Omarchy\n  //linux-aurora\n  path: boot():/EFI/Linux/omarchy_linux-aurora.efi#abc123\n  cmdline: root=UUID=4f4d5801-524f-4f54-8000-000000000001 rw quiet\n"),
+		"esp/m1n1/boot.bin":                      []byte("generic-boot-bin"),
+		"esp/m1n1/boot-ctxr.bin":                 []byte("confined-stage2-bytes"),
+		"esp/m1n1/boot-j700.bin":                 []byte("j700-stage2-bytes"),
+		"esp/aurora/stage1.macho":                []byte("stage1-macho-bytes"),
+		"boot.img":                               []byte("NEW-BOOT-IMAGE-PAYLOAD"),
+		"root.img":                               []byte("NEW-ROOT-IMAGE-PAYLOAD"),
+	})
+	return e
+}
+
+func (e *fakeABEnv) flasher() *ABFlasher {
+	return &ABFlasher{
+		ConfigPath: e.cfgPath,
+		WorkDir:    e.workDir,
+		SelfBinary: e.selfBin,
+		WiFiDir:    e.wifiDir,
+		AllowLocal: true,
+		PartDev: func(pu string) string {
+			switch pu {
+			case e.cfg.ESPPartUUID:
+				return e.espDir
+			case e.cfg.BootPartUUID:
+				return e.bootFile
+			case e.cfg.RootPartUUID:
+				return e.rootFile
+			default:
+				return "/nonexistent"
+			}
+		},
+		CheckMounted: func(pu string) (bool, string, error) {
+			if mp, ok := e.mounted[pu]; ok {
+				return true, mp, nil
+			}
+			return false, "", nil
+		},
+		ListVolumes: func(ctx context.Context) ([]blessVolume, error) {
+			return e.vols, nil
+		},
+		BlessNext: func(ctx context.Context, idx string) error {
+			e.blessedTo = idx
+			return nil
+		},
+		Mount: func(ctx context.Context, opts, dev, target string) error {
+			switch dev {
+			case e.espDir:
+				return copyDirTree(e.espDir, target)
+			case e.rootFile:
+				return copyDirTree(e.slotBRoot, target)
+			}
+			return nil
+		},
+		Unmount: func(ctx context.Context, target string) error {
+			// Persist writes back to fakeBacking when mounted rw.
+			if _, err := os.Stat(filepath.Join(target, "asahi")); err == nil && strings.Contains(target, "esp-rw") {
+				_ = os.RemoveAll(e.espDir)
+				return copyDirTree(target, e.espDir)
+			}
+			if strings.Contains(target, "ab-root") {
+				_ = os.RemoveAll(e.slotBRoot)
+				return copyDirTree(target, e.slotBRoot)
+			}
+			return nil
+		},
+		BtrfsResize: func(ctx context.Context, mnt string) error { return nil },
+		Sync:        func(ctx context.Context) error { return nil },
+	}
+}
+
+func TestABFlasherEndToEnd(t *testing.T) {
+	env := newFakeABEnv(t, "26.6.2")
+	res, err := env.flasher().Flash(context.Background(), "job-42", api.ImageFlashArgs{
+		RunID: "ab-run-1",
+		Source: api.ImageSource{
+			LocalPath: env.zipPath,
+			SHA256:    env.zipSHA,
+			Lane:      "edge",
+		},
+		Tests: []api.TestSpec{
+			{Name: "boot-health", Builtin: "boot-health"},
+			{Name: "gui-smoke", Builtin: "gui-smoke", GUI: true},
+		},
+		CopyWiFi:               true,
+		RunDeadlineSec:         600,
+		WatchdogOpenTimeoutSec: 150,
+	}, nil)
+	if err != nil {
+		t.Fatalf("Flash failed: %v", err)
+	}
+	if res.RunID != "ab-run-1" || res.PayloadSHA256 != env.zipSHA || res.Lane != "edge" || res.SlotBIndex != "3" {
+		t.Fatalf("unexpected flash result: %+v", res)
+	}
+	if env.blessedTo != "3" {
+		t.Errorf("blessedTo = %q, want 3", env.blessedTo)
+	}
+
+	// Verify ESP preserved asahi/ + vendorfw/, removed stale.txt, installed boot-ctxr.bin,
+	// wrote install.conf, and patched limine.conf without modifying UKI hash.
+	if b, err := os.ReadFile(filepath.Join(env.espDir, "vendorfw/firmware.tar")); err != nil || string(b) != "vendorfw-bytes" {
+		t.Fatalf("vendorfw not preserved: %v %q", err, string(b))
+	}
+	if _, err := os.Stat(filepath.Join(env.espDir, "stale.txt")); !os.IsNotExist(err) {
+		t.Error("stale.txt should have been removed from Slot B ESP")
+	}
+	if b, err := os.ReadFile(filepath.Join(env.espDir, "m1n1/boot-ctxr.bin")); err != nil || string(b) != "confined-stage2-bytes" {
+		t.Fatalf("m1n1/boot-ctxr.bin missing or wrong: %v %q", err, string(b))
+	}
+	if _, err := os.Stat(filepath.Join(env.espDir, "aurora/stage1.macho")); !os.IsNotExist(err) {
+		t.Error("aurora/stage1.macho should not be written to ESP")
+	}
+	if b, err := os.ReadFile(filepath.Join(env.espDir, "omarchy/install.conf")); err != nil || string(b) != "format=1\nencrypt=0\nlane=edge\n" {
+		t.Fatalf("install.conf mismatch: %v %q", err, string(b))
+	}
+	lim, err := os.ReadFile(filepath.Join(env.espDir, "limine.conf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(lim), "panic=10 watchdog.open_timeout=150 systemd.watchdog_sec=0") || !strings.Contains(string(lim), "#abc123") {
+		t.Fatalf("limine.conf not patched properly:\n%s", string(lim))
+	}
+
+	// Verify boot.img and root.img streamed verbatim.
+	if b, _ := os.ReadFile(env.bootFile); !bytes.Equal(b, []byte("NEW-BOOT-IMAGE-PAYLOAD")) {
+		t.Errorf("boot.img mismatch: %q", string(b))
+	}
+	if b, _ := os.ReadFile(env.rootFile); !bytes.Equal(b, []byte("NEW-ROOT-IMAGE-PAYLOAD")) {
+		t.Errorf("root.img mismatch: %q", string(b))
+	}
+
+	// Verify Slot B overlay.
+	if _, err := os.Stat(filepath.Join(env.slotBRoot, "var/lib/omarchy/provisioning/pending")); !os.IsNotExist(err) {
+		t.Error("provisioning/pending should be removed on Slot B")
+	}
+	if st, err := os.Stat(filepath.Join(env.slotBRoot, "usr/local/lib/maclab-ab/lab-agent")); err != nil || st.Mode().Perm()&0o111 == 0 {
+		t.Errorf("staged lab-agent missing or not executable: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(env.slotBRoot, "etc/maclab/agent.json")); !os.IsNotExist(err) {
+		t.Error("Slot B must NEVER receive Slot A's agent.json")
+	}
+	wifiCopy := filepath.Join(env.slotBRoot, "etc/NetworkManager/system-connections/lab.nmconnection")
+	if st, err := os.Stat(wifiCopy); err != nil || st.Mode().Perm() != 0o600 {
+		t.Errorf("Wi-Fi profile not copied with mode 0600: %v", err)
+	}
+	for _, unit := range []string{"maclab-ab-deadline.service", "maclab-ab-provision.service", "maclab-ab-runner.service"} {
+		if _, err := os.Stat(filepath.Join(env.slotBRoot, "etc/systemd/system", unit)); err != nil {
+			t.Errorf("missing Slot B systemd unit %s: %v", unit, err)
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(env.slotBRoot, "etc/systemd/system/maclab-ab-runner.service")); err != nil || !strings.Contains(string(b), "Type=simple") || !strings.Contains(string(b), "WantedBy=graphical.target") {
+		t.Errorf("maclab-ab-runner.service must be Type=simple under graphical.target so boot-health sees system state running: %v\n%s", err, string(b))
+	}
+	if got := renderGreetdAutologinConfig("labtest"); !strings.Contains(got, "[initial_session]") || !strings.Contains(got, `user = "labtest"`) || !strings.Contains(got, "/usr/share/omarchy/default/splash/login-session") {
+		t.Errorf("unexpected greetd autologin config:\n%s", got)
+	}
+	var spec ABRunSpec
+	if b, err := os.ReadFile(filepath.Join(env.slotBRoot, "var/lib/maclab-ab/run.json")); err != nil || json.Unmarshal(b, &spec) != nil {
+		t.Fatalf("missing/corrupt run.json: %v", err)
+	}
+	if spec.RunID != "ab-run-1" || spec.RunDeadlineSec != 600 || len(spec.Tests) != 2 {
+		t.Fatalf("unexpected run.json: %+v", spec)
+	}
+
+	// Verify active state persisted on Slot A.
+	active, err := LoadABActiveState(env.workDir)
+	if err != nil || active.RunID != "ab-run-1" {
+		t.Fatalf("unexpected active state: %+v err=%v", active, err)
+	}
+}
+
+func TestABFlasherSafetyRefusalsLeaveDiskUntouched(t *testing.T) {
+	t.Run("mounted Slot B partition refused", func(t *testing.T) {
+		env := newFakeABEnv(t, "26.6.2")
+		env.mounted[env.cfg.RootPartUUID] = "/mnt/oops"
+		_, err := env.flasher().Flash(context.Background(), "", api.ImageFlashArgs{
+			Source: api.ImageSource{LocalPath: env.zipPath, SHA256: env.zipSHA},
+		}, nil)
+		if err == nil || !strings.Contains(err.Error(), "currently mounted") {
+			t.Fatalf("expected mounted refusal, got %v", err)
+		}
+		if env.blessedTo != "" {
+			t.Error("asahi-bless --next must not run on refusal")
+		}
+		if b, _ := os.ReadFile(env.rootFile); string(b) != "old-root" {
+			t.Error("Slot B root must remain untouched on refusal")
+		}
+	})
+
+	t.Run("stub_vgid mismatch refused", func(t *testing.T) {
+		env := newFakeABEnv(t, "26.6.2")
+		_ = os.WriteFile(filepath.Join(env.espDir, "asahi/stub_info.json"),
+			[]byte(`{"vgid":"11111111-2222-3333-4444-555555555555","system_version":{"ProductVersion":"26.6.2"}}`), 0o644)
+		_, err := env.flasher().Flash(context.Background(), "", api.ImageFlashArgs{
+			Source: api.ImageSource{LocalPath: env.zipPath, SHA256: env.zipSHA},
+		}, nil)
+		if err == nil || !strings.Contains(err.Error(), "stub_vgid") {
+			t.Fatalf("expected stub_vgid mismatch refusal, got %v", err)
+		}
+	})
+
+	t.Run("Slot A not starred default refused", func(t *testing.T) {
+		env := newFakeABEnv(t, "26.6.2")
+		env.vols = []blessVolume{
+			{Index: "1", Name: "Macintosh HD", Default: true},
+			{Index: "2", Name: "Omarchy"},
+			{Index: "3", Name: "Omarchy"},
+		}
+		_, err := env.flasher().Flash(context.Background(), "", api.ImageFlashArgs{
+			Source: api.ImageSource{LocalPath: env.zipPath, SHA256: env.zipSHA},
+		}, nil)
+		if err == nil || !strings.Contains(err.Error(), "persistent default") {
+			t.Fatalf("expected default volume refusal, got %v", err)
+		}
+	})
+
+	t.Run("supported_fw mismatch refused unless forceStub", func(t *testing.T) {
+		env := newFakeABEnv(t, "26.6.2")
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Write([]byte(`{"os_list":[{"omarchy_target":"apple-silicon-full-os","supported_fw":["27.2"]}]}`))
+		}))
+		defer srv.Close()
+
+		fl := env.flasher()
+		fl.Cache = &ImageCache{Dir: t.TempDir(), Client: srv.Client()}
+
+		_, err := fl.Flash(context.Background(), "", api.ImageFlashArgs{
+			Source: api.ImageSource{LocalPath: env.zipPath, SHA256: env.zipSHA, MetadataURL: srv.URL},
+		}, nil)
+		if err == nil || !strings.Contains(err.Error(), "supported_fw") {
+			t.Fatalf("expected supported_fw refusal, got %v", err)
+		}
+
+		res, err := fl.Flash(context.Background(), "", api.ImageFlashArgs{
+			Source:    api.ImageSource{LocalPath: env.zipPath, SHA256: env.zipSHA, MetadataURL: srv.URL},
+			ForceStub: true,
+		}, nil)
+		if err != nil {
+			t.Fatalf("expected forceStub=true to succeed, got %v", err)
+		}
+		if res.StubWarning == "" {
+			t.Error("expected StubWarning when --force-stub bypassed check")
+		}
+	})
+}

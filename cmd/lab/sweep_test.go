@@ -81,6 +81,7 @@ var specTable = map[string]string{
 	"test":                      "added",
 	"lend":                      "added",
 	"autounlock":                "added",
+	"image":                     "added",
 }
 
 // The table's retired rows.

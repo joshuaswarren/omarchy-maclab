@@ -42,6 +42,13 @@ var specTable = map[string]string{
 	"lab-boot-lock":      "the running agent",
 	"lab-boot-deadlines": "the running agent",
 	"guard":              "added",
+	"ab-prep":            "added",
+	"ab-setup":           "added",
+	"ab-flash":           "added",
+	"ab-harvest":         "added",
+	"ab-deadline":        "the running agent",
+	"ab-provision":       "the running agent",
+	"ab-run":             "the running agent",
 }
 
 var helpCommandRE = regexp.MustCompile(`(?m)^  (?:sudo )?lab-agent ([a-z][a-z-]*)`)

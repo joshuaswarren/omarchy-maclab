@@ -187,6 +187,12 @@ func describe(c api.Command) string {
 		return fmt.Sprintf("download %s and what they need beyond your installed packages, into a folder of their own (pacman -Sw against a copy of its database), and send the files to the lab", strings.Join(s.Packages, ", "))
 	case api.CmdBootMacOS:
 		return "boot macOS once for the lab's macOS benchmark run, then come back"
+	case api.CmdImageFlash:
+		var im api.ImageFlashArgs
+		_ = json.Unmarshal(c.Args, &im)
+		return fmt.Sprintf("flash Omarchy OS image (%s lane) onto Slot B and boot it once", im.Source.EffectiveLane())
+	case api.CmdImageHarvest:
+		return "mount Slot B @log read-only and harvest the A/B image test results"
 	case api.CmdCandidateCheck:
 		return "check the Candidate boot"
 	case api.CmdCandidateResult:

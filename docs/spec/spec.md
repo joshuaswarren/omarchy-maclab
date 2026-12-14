@@ -606,6 +606,7 @@ A first sign-in makes the lab know the person; it gives no browser session, no L
 | `compare done <job>`, `compare publish <job>`, `compare show <job>` | added | a person at the Mac is done; publish the report; print it |
 | `bench mirror` | added | downloads every Benchmark set's files, checks each sha256 and stores them in the artifact store; Maintainers only (Performance) |
 | `perf rerun <mac> <release>` | added | runs a Performance run again, its result replacing the last; a Maintainer or the Mac's Lease holder (Performance) |
+| `image <mac> (--channel stable\|rc\|edge \| --image-url URL --sha256 HEX \| --image-file PATH)` | added | flashes a full Omarchy OS image onto Slot B of a leased Lab-owned Mac (Maintainers only), boots it once offline with hardware watchdog protection, runs tests, and harvests results and logs from Slot B `@log`; requires a Sighting unless `--allow-no-oob` is set |
 | every command | changed | names itself in `User-Agent`; meets the minimum release; says "Omarchy Mac Lab"; while Dark says it cannot be reached and that no reset is possible until it returns; never prints an error page |
 | `login` | changed | as above; the Blocked sentence; an expired token gets a line naming the person's own page; at the Alias it fails plainly and stores nothing |
 | `exec` | changed | answered as a stream; never sent again after a cut; no serial path; needs the caller's own Lease; kept in the Exec record, its text for 12 months, and the help says never to put a secret in one |
@@ -634,6 +635,11 @@ Unchanged: `baseline`, `crashtest`, `run`, `logs`, `retry`, `gate`, `exclude`, `
 | Command | | What |
 |---|---|---|
 | `boot-macos-once` | added | boots macOS for one boot for a queued macOS run (Performance) |
+| `ab-prep` | added | checks or applies one-time Slot A UUID and initramfs isolation for A/B image testing |
+| `ab-setup` | added | discovers and pins Slot B partitions, stub binding, and `asahi-bless` indices in `/etc/maclab/ab.json` |
+| `ab-flash` | added | flashes an Omarchy OS image onto Slot B, stages the offline test overlay, arms `asahi-bless --next`, and reboots |
+| `ab-harvest` | added | mounts Slot B `@log` read-only and collects results, screenshots, and journal |
+| `ab-deadline`, `ab-provision`, `ab-run` | added | run by Slot B systemd units (`maclab-ab-deadline.service`, `maclab-ab-provision.service`, `maclab-ab-runner.service`) during an offline A/B image boot; never typed |
 | the `bench` builtins | changed | run a Benchmark set's Quick and Full lists (Performance) |
 | `performance on\|off` | added | at the Mac: a Volunteer lets Performance runs use the Mac's Availability window, or stops them (Performance) |
 | `guard` | added | run by systemd from the previous lab-agent, before each start of `lab-agent.service` and every minute: returns the Mac to it when a new lab-agent does not run well (Agent rollout); never typed |

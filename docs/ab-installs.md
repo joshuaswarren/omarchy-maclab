@@ -1,78 +1,27 @@
-# Two installs per Mac (A/B): a proposal
+# Two installs per Mac (A/B): full OS image testing
 
-Status: proposal. Only part of what it relies on is verified on hardware, with a single install
-(below); the rest needs a Mac with a second install, which takes a person at the Mac once.
+Lab-owned Macs in Omarchy Mac Lab configured with two Apple Silicon Linux installs (Slot A and Slot B) can flash and test full Omarchy OS images — including Stage 2 bootloaders, device trees, UKIs, `omarchy-mac-first-boot`, desktop autologin, and benchmarks — completely unattended.
 
-## Why
+## Architecture
 
-A job of Omarchy Mac Lab today boots a test kernel next to the known-good one, in the same install. Three kinds of
-change can't be tested that way:
+Each A/B-enabled Lab-owned Mac has two independent Linux installs on the internal SSD:
 
-- **Device trees.** m1n1 on the ESP hands the kernel its device tree, so a kernel that needs new
-  bindings boots with the old ones (see [Kernel artifacts](../README.md#kernel-artifacts)).
-- **The boot chain itself:** m1n1 stage 2, U-Boot, Limine, and the initramfs hooks.
-- **Whole package sets and installs:** an Omarchy update, a fresh install, first-boot setup.
+- **Slot A (control):** Persistent default boot volume in `asahi-bless`, running `lab-agent` and connected to `labd`. Its ESP, `/boot`, and btrfs root have isolated UUIDs (`lab-agent ab-prep`) so a stock Omarchy image on Slot B can never collide with Slot A. Never modified by image jobs.
+- **Slot B (test target):** Bootstrapped once via the Omarchy Mac installer into free space (giving it its own APFS stub container, Stage 1 boot object, ESP `PARTUUID`, Boot, and Root partitions) and bound in `/etc/maclab/ab.json` via `lab-agent ab-setup`.
 
-## The idea
+## Flow
 
-Each lab Mac gets two Linux installs, each in its own APFS stub container with its own ESP, m1n1 and
-Limine, as the Asahi installer creates them ("an EFI System Partition for each instance you install").
+1. A Maintainer with an active Lease on a Lab-owned Mac runs `lab image <mac> --channel stable|rc|edge` (or `--image-url` + `--sha256`, or `--image-file`). An `oobd` Sighting is required by default (`--allow-no-oob` overrides for uncabled dev Macs).
+2. Slot A's `lab-agent` verifies safety invariants before writing a single byte: `/etc/maclab/ab.json` is valid, Slot A is still starred as the persistent default in `asahi-bless`, none of Slot B's `PARTUUID`s are mounted, Slot B's `asahi/stub_info.json` `vgid` matches `ab.json`, and Slot B's stub macOS version matches the payload's `supported_fw` (unless `--force-stub` is set).
+3. Slot A downloads and SHA-256-verifies the image zip into `/var/cache/maclab-images` (resumable HTTP Range, LRU cap of 2 zips), writes Slot B's board-specific ESP layout (preserving `asahi/` and `vendorfw/`, writing `omarchy/install.conf` with `format=1`, `encrypt=0`, `lane=<lane>`, and appending `panic=10 watchdog.open_timeout=N systemd.watchdog_sec=0` to `limine.conf` without modifying UKI hashes), and streams `boot.img` and `root.img` directly to Slot B's Boot and Root partitions.
+4. Slot A mounts Slot B's `@`, removes `/var/lib/omarchy/provisioning/pending`, stages `lab-agent` in offline mode plus test inputs and optional benchmark cache (never copying `labd` secrets), enables `maclab-ab-deadline.service`, `maclab-ab-provision.service`, and `maclab-ab-runner.service`, arms `asahi-bless --next --set-boot <slot_b_index> --yes`, acknowledges `labd`, and reboots.
+5. Slot B boots offline: `maclab-ab-deadline` opens `/dev/watchdog0` and enforces the hard reboot ceiling; `omarchy-mac-first-boot` completes; `maclab-ab-provision` creates a disposable `labtest` user, runs `omarchy-provision-user --force --first-install`, and configures autologin (`greetd` `[initial_session]` and SDDM drop-in) plus stay-awake; `maclab-ab-runner` records boot-chain checks, runs the requested tests (`boot-health`, `gui-smoke`, `bench`, `omarchy-m-test`, or custom scripts), writes structured results and artifacts to `/var/log/maclab-ab/` (on `@log`), syncs, and reboots.
+6. Because `asahi-bless --next` is one-shot (cleared by iBoot before booting Slot B), any normal reboot, panic, hardware watchdog reset, or OOB hard reset returns straight to Slot A.
+7. Back on Slot A, `lab-agent` mounts Slot B's `@log` subvolume read-only, validates `run_id`, collects results, screenshots, `omarchy-mac-first-boot.log`, and `journalctl -D`, and uploads them to `labd`.
 
-- **A, the control install,** is the default boot volume. It runs lab-agent and is never changed by a
-  job.
-- **B, the test install,** is rewritten by every job: packages, boot chain, or a whole image.
+## One-time Mac setup
 
-A job prepares B from A, selects B for one boot with `asahi-bless --next --set-boot`, and reboots. B boots,
-reports to labd and runs the tests. Any reset (panic, watchdog, power) lands on A, because the
-selection is spent.
-
-## Verified
-
-- `asahi-bless --next --set-boot` writes the NVRAM variable `system:alt-boot-volume`. On an M1 MacBook
-  Air it was set before a reboot and gone while Linux ran after it: iBoot clears the one-shot before
-  it boots the volume, so any reset of B returns to A. Selecting a boot volume from Linux needs root,
-  but no macOS credentials and no change to the boot policy.
-- m1n1 stage 1 hands the kernel its own ESP's PARTUUID in the device tree
-  (`asahi,efi-system-partition`); on the Air it matched the mounted ESP. `update-m1n1` (asahi-scripts)
-  mounts the ESP with that PARTUUID to write m1n1 stage 2 and the device trees, so on B it should write
-  B's ESP. Not yet tried with two installs. Kernel, initramfs and Limine updates are different: they
-  write whatever is mounted at `/boot` and `/boot/efi` (see "Fixed UUIDs").
-- U-Boot leaves `apple_wdt` running into Linux, and `watchdog.open_timeout` limits how long the
-  kernel feeds it: on the Air, a test boot stuck waiting for its root device was reset and came back
-  on its known-good kernel.
-
-## Open problems
-
-- **Installing B needs a person.** The Asahi installer's second step runs in macOS recovery (hold the
-  power button, choose the volume, enter the password for `bputil` and `kmutil`). It can't be
-  scripted. The Omarchy Mac installer refuses to install alongside an existing Omarchy install, so B
-  (or A) comes from the upstream Asahi installer.
-- **Fixed UUIDs.** Every Omarchy image uses the same filesystem UUIDs (root `4f4d5801-524f-...0001`,
-  `/boot` `4f4d5801-424f-...0001`, ESP `4F4D-5801`). fstab mounts `/`, `/boot` and `/boot/efi` by
-  them, and the command line has `root=UUID=`. Two Omarchy installs on one disk can mount each other's
-  partitions, so a kernel, initramfs or Limine update on B could land on A. Either A is a minimal
-  non-Omarchy install with random UUIDs, or each image written to B gets new UUIDs (and a matching
-  fstab and command line) as it is written.
-- **Picking B.** `asahi-bless --set-boot NAME` takes the first volume with that name; with two
-  installs called Omarchy, pass B's index from `asahi-bless --list-volumes` instead, or write the
-  variable with `asahi-nvram`.
-- **Re-imaging B from A.** The Omarchy image (an ESP tree, `boot.img`, `root.img`) can be written onto
-  B's existing partitions, keeping B's ESP PARTUUID, which B's stage 1 is bound to, and the vendor
-  firmware on its ESP. Not yet tried.
-- **Watchdog coverage.** B boots with `watchdog.open_timeout=N`, and something has to open
-  `/dev/watchdog` on a healthy B within N seconds, or B is reset too. With `lab-agent setup`'s `RuntimeWatchdogSec=30s`, systemd does
-  once B's root is up and then keeps it fed while it runs, so a B that is alive but stuck isn't reset.
-  To catch that, lab-agent on B would hold the watchdog itself (B booting with
-  `systemd.watchdog_sec=0`) and feed it only while each step is within its budget. m1n1 disables the
-  watchdog and U-Boot feeds it while it or Limine waits, so a B stuck in m1n1, U-Boot or Limine (one
-  of the things B is for) needs an out-of-band reset or a person.
-
-## Testing plan
-
-1. Install B on a lab Mac with the Asahi installer (once, at the Mac), and make A the default boot
-   volume.
-2. From A, `asahi-bless --next --set-boot <B's index> -y` and reboot: B boots once, and a reboot from
-   B lands on A.
-3. Panic B, then hang B before anything opens the watchdog: both land on A by themselves.
-4. Re-image B from A with an Omarchy image, with new UUIDs; boot it once.
-5. Wire it into lab-agent as a third boot backend next to GRUB and Limine.
+1. Isolate Slot A UUIDs and initramfs hooks: `sudo lab-agent ab-prep --check` (and `--apply`, plus offline `btrfstune -f -u` + `btrfs rescue zero-log` if Slot A still carries stock root FSID `4f4d5801-524f-4f54-8000-000000000001`).
+2. Install Slot B alongside Slot A once (with macOS 1TR Recovery enrolling Slot B's Stage 1). Ensure Slot A remains the starred persistent default in `asahi-bless --list-volumes`.
+3. Pin Slot B's partitions and stub binding: `sudo lab-agent ab-setup` (writes `/etc/maclab/ab.json`).
+4. Local smoke test (optional): `sudo lab-agent ab-flash --channel edge --test boot-health --gui-test gui-smoke`, then `sudo lab-agent ab-harvest` after Slot A returns.

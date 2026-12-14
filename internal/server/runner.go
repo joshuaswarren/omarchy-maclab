@@ -839,6 +839,9 @@ func (r *jobRun) execute(ctx context.Context) (string, string) {
 	if j.Spec.Performance != nil {
 		return r.performance(ctx)
 	}
+	if j.Spec.Image != nil {
+		return r.imageRun(ctx)
+	}
 
 	if j.Spec.InstalledManifest != "" {
 		ir, err := r.newInstalled()

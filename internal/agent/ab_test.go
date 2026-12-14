@@ -1,0 +1,378 @@
+package agent
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestComputeESPLayoutBoards(t *testing.T) {
+	baseMembers := []string{
+		"esp/EFI/BOOT/BOOTAA64.EFI",
+		"esp/EFI/Linux/omarchy_linux-aurora.efi",
+		"esp/limine.conf",
+		"esp/m1n1/boot.bin",
+		"esp/m1n1/boot-j700.bin",
+		"esp/m1n1/boot-ctxr.bin",
+		"esp/m1n1/boot-ctxr-j815.bin",
+		"esp/aurora/stage1.macho",
+		"esp/aurora/stage1-j700.bin",
+		"esp/aurora/stage1.bin",
+	}
+	sizes := map[string]int64{
+		"esp/m1n1/boot-ctxr.bin":      15 << 20,
+		"esp/m1n1/boot-ctxr-j815.bin": 14 << 20,
+	}
+
+	t.Run("M1-M3 raw drops stage1 and confined stage2", func(t *testing.T) {
+		layout, err := ComputeESPLayout("j313ap", 0x8103, Stage1ModeRaw, baseMembers, sizes)
+		if err != nil {
+			t.Fatalf("ComputeESPLayout M1: %v", err)
+		}
+		if layout["esp/m1n1/boot.bin"] != "m1n1/boot.bin" {
+			t.Fatalf("expected m1n1/boot.bin, got %+v", layout)
+		}
+		for _, drop := range []string{
+			"esp/aurora/stage1.macho",
+			"esp/aurora/stage1-j700.bin",
+			"esp/aurora/stage1.bin",
+			"esp/m1n1/boot-ctxr.bin",
+			"esp/m1n1/boot-ctxr-j815.bin",
+			"esp/m1n1/boot-j700.bin",
+		} {
+			if _, ok := layout[drop]; ok {
+				t.Errorf("M1 layout should drop %s", drop)
+			}
+		}
+	})
+
+	t.Run("M5 macho picks board-specific boot-ctxr-j815.bin", func(t *testing.T) {
+		layout, err := ComputeESPLayout("j815ap", 0x8142, Stage1ModeMachO, baseMembers, sizes)
+		if err != nil {
+			t.Fatalf("ComputeESPLayout M5: %v", err)
+		}
+		if layout["esp/m1n1/boot-ctxr-j815.bin"] != "m1n1/boot-ctxr.bin" {
+			t.Fatalf("expected board-specific boot-ctxr-j815.bin -> m1n1/boot-ctxr.bin, got %+v", layout)
+		}
+		if _, ok := layout["esp/m1n1/boot-ctxr.bin"]; ok {
+			t.Errorf("generic boot-ctxr.bin should be dropped when board-specific exists")
+		}
+		if _, ok := layout["esp/aurora/stage1.macho"]; ok {
+			t.Errorf("stage1.macho should never be copied onto ESP")
+		}
+	})
+
+	t.Run("M4 macho falls back to generic boot-ctxr.bin", func(t *testing.T) {
+		layout, err := ComputeESPLayout("j616ap", 0x8132, Stage1ModeMachO, baseMembers, sizes)
+		if err != nil {
+			t.Fatalf("ComputeESPLayout M4: %v", err)
+		}
+		if layout["esp/m1n1/boot-ctxr.bin"] != "m1n1/boot-ctxr.bin" {
+			t.Fatalf("expected generic boot-ctxr.bin -> m1n1/boot-ctxr.bin, got %+v", layout)
+		}
+		if _, ok := layout["esp/m1n1/boot-ctxr-j815.bin"]; ok {
+			t.Errorf("other board's boot-ctxr-j815.bin should be dropped")
+		}
+	})
+
+	t.Run("macho refuses boot-ctxr over 16 MiB", func(t *testing.T) {
+		oversize := map[string]int64{
+			"esp/m1n1/boot-ctxr-j815.bin": (16 << 20) + 1,
+		}
+		if _, err := ComputeESPLayout("j815ap", 0x8142, Stage1ModeMachO, baseMembers, oversize); err == nil {
+			t.Fatal("expected error for boot-ctxr.bin > 16 MiB")
+		}
+	})
+
+	t.Run("Neo pre-Mach-O maps boot-j700.bin to m1n1/boot.bin", func(t *testing.T) {
+		preMachO := []string{
+			"esp/limine.conf",
+			"esp/m1n1/boot.bin",
+			"esp/m1n1/boot-j700.bin",
+			"esp/aurora/stage1-j700.bin",
+		}
+		layout, err := ComputeESPLayout("j700ap", 0x8132, Stage1ModeRaw, preMachO, nil)
+		if err != nil {
+			t.Fatalf("ComputeESPLayout Neo pre-Mach-O: %v", err)
+		}
+		if layout["esp/m1n1/boot-j700.bin"] != "m1n1/boot.bin" {
+			t.Fatalf("expected boot-j700.bin -> m1n1/boot.bin, got %+v", layout)
+		}
+		if _, ok := layout["esp/m1n1/boot.bin"]; ok {
+			t.Errorf("generic boot.bin should be dropped for pre-Mach-O Neo")
+		}
+	})
+}
+
+func TestRenderInstallConf(t *testing.T) {
+	for _, lane := range []string{"stable", "rc", "edge"} {
+		got, err := RenderInstallConf(lane)
+		if err != nil {
+			t.Fatalf("RenderInstallConf(%s): %v", lane, err)
+		}
+		want := fmt.Sprintf("format=1\nencrypt=0\nlane=%s\n", lane)
+		if got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+	if _, err := RenderInstallConf("nightly"); err == nil {
+		t.Fatal("expected error for invalid lane")
+	}
+}
+
+func TestInjectWatchdogCmdline(t *testing.T) {
+	orig := `timeout: 1
+/+Omarchy
+  //linux-aurora
+  protocol: efi
+  path: boot():/EFI/Linux/omarchy_linux-aurora.efi#deadbeef
+  cmdline: root=UUID=4f4d5801-524f-4f54-8000-000000000001 rw panic=5 quiet
+`
+	patched, err := InjectWatchdogCmdline(orig, 210)
+	if err != nil {
+		t.Fatalf("InjectWatchdogCmdline: %v", err)
+	}
+	if !strings.Contains(patched, "path: boot():/EFI/Linux/omarchy_linux-aurora.efi#deadbeef") {
+		t.Error("UKI path/hash line should stay untouched")
+	}
+	if strings.Contains(patched, "panic=5") {
+		t.Error("old panic= value should be replaced")
+	}
+	for _, want := range []string{"panic=10", "watchdog.open_timeout=210", "systemd.watchdog_sec=0"} {
+		if !strings.Contains(patched, want) {
+			t.Errorf("patched limine.conf missing %q:\n%s", want, patched)
+		}
+	}
+	if _, err := InjectWatchdogCmdline("timeout: 1\n", 180); err == nil {
+		t.Fatal("expected error when no cmdline: entry exists")
+	}
+}
+
+func TestCheckStubCompatibility(t *testing.T) {
+	stub := &StubInfo{VGID: "EF3AAD5E-0B1C-4B5C-BA85-F5CB8E2B1E08"}
+	stub.SystemVersion.ProductVersion = "26.6.2"
+	members := []string{"esp/aurora/stage1.macho", "esp/m1n1/boot-ctxr.bin"}
+
+	if warn, err := CheckStubCompatibility(stub, Stage1ModeMachO, []string{"13.5", "26.6.2"}, members, false); err != nil || warn != "" {
+		t.Fatalf("expected clean match, got warn=%q err=%v", warn, err)
+	}
+	if _, err := CheckStubCompatibility(stub, Stage1ModeMachO, []string{"27.2"}, members, false); err == nil {
+		t.Fatal("expected refusal when stub version is not in supported_fw")
+	}
+	if warn, err := CheckStubCompatibility(stub, Stage1ModeMachO, []string{"27.2"}, members, true); err != nil || warn == "" {
+		t.Fatalf("expected warning and nil error with forceStub=true, got warn=%q err=%v", warn, err)
+	}
+	if _, err := CheckStubCompatibility(stub, Stage1ModeMachO, []string{"26.6.2"}, []string{"esp/m1n1/boot.bin"}, false); err == nil {
+		t.Fatal("expected refusal when macho mode payload lacks stage1.macho")
+	}
+}
+
+func TestABConfigValidationAndChipPredicate(t *testing.T) {
+	if UsesExecuteWindow(0x8103) || UsesExecuteWindow(0x8122) || UsesExecuteWindow(0x6030) {
+		t.Error("M1-M3 chips should not use execute window")
+	}
+	if !UsesExecuteWindow(0x8132) || !UsesExecuteWindow(0x8142) || !UsesExecuteWindow(0x6041) {
+		t.Error("M4/M5 chips should use execute window")
+	}
+	if got := ChipIDFromCompatible([]byte("apple,j815\x00apple,t8142\x00apple,arm-platform\x00")); got != 0x8142 {
+		t.Errorf("ChipIDFromCompatible = 0x%x, want 0x8142", got)
+	}
+	stub, err := ParseStubInfo([]byte(`{"vgid":"EF3AAD5E-0B1C-4B5C-BA85-F5CB8E2B1E08","system_version":{"ProductVersion":"26.6.2","ProductBuildVersion":"25G83"},"manifest_info":{"device_class":"j815ap","board_id":"0x26","chip_id":"0x8142"}}`))
+	if err != nil {
+		t.Fatalf("ParseStubInfo with hex strings: %v", err)
+	}
+	if stub.ManifestInfo.ChipID != 0x8142 || stub.ManifestInfo.BoardID != 0x26 {
+		t.Errorf("parsed hex ids = (chip=0x%x board=0x%x), want (0x8142, 0x26)", stub.ManifestInfo.ChipID, stub.ManifestInfo.BoardID)
+	}
+
+	valid := ABConfig{
+		Version:           1,
+		SlotAIndex:        "2",
+		SlotBIndex:        "3",
+		StubVGID:          "EF3AAD5E-0B1C-4B5C-BA85-F5CB8E2B1E08",
+		DeviceClass:       "j815ap",
+		ChipID:            0x8142,
+		Stage1Mode:        Stage1ModeMachO,
+		ESPPartUUID:       "191f1ccf-9e6f-4d2b-bcf8-58f55f8a3d92",
+		BootPartUUID:      "4b0bb0c8-0649-47d1-927b-66ad2711115f",
+		RootPartUUID:      "fa2cde06-09bb-40ee-b228-7287c6f835d7",
+		SlotAESPPartUUID:  "63790b5b-1c39-48a8-912b-374ae2e64363",
+		SlotABootPartUUID: "130c7982-c646-4df9-b315-59e8bf29f9ba",
+		SlotARootPartUUID: "3ba3516d-9f6c-41d4-a90f-ac512b84495f",
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("valid config failed: %v", err)
+	}
+	if got := valid.DeviceIdentifier(); got != "apple,j815" {
+		t.Errorf("DeviceIdentifier = %q, want apple,j815", got)
+	}
+
+	overlap := valid
+	overlap.SlotAESPPartUUID = valid.ESPPartUUID
+	if err := overlap.Validate(); err == nil {
+		t.Fatal("expected overlap between Slot A and Slot B PARTUUID to fail")
+	}
+
+	sameIdx := valid
+	sameIdx.SlotBIndex = valid.SlotAIndex
+	if err := sameIdx.Validate(); err == nil {
+		t.Fatal("expected identical Slot A and Slot B index to fail")
+	}
+}
+
+func TestVerifyCatalogEnvelopeAndResumableCache(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payloadBytes := []byte(strings.Repeat("omarchy-image-data-", 1024))
+	sum := sha256.Sum256(payloadBytes)
+	payloadSHA := hex.EncodeToString(sum[:])
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/payload.zip":
+			if rng := r.Header.Get("Range"); strings.HasPrefix(rng, "bytes=") {
+				var start int
+				fmt.Sscanf(rng, "bytes=%d-", &start)
+				w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, len(payloadBytes)-1, len(payloadBytes)))
+				w.WriteHeader(http.StatusPartialContent)
+				w.Write(payloadBytes[start:])
+				return
+			}
+			w.Write(payloadBytes)
+		case "/installer_data.json":
+			w.Write([]byte(`{"os_list":[{"omarchy_target":"apple-silicon-full-os","supported_fw":["13.5","26.6.2"]}]}`))
+		case "/catalog-edge.signed.json":
+			cat := SignedCatalog{
+				SchemaVersion: 4,
+				Channel:       "edge",
+				Sequence:      42,
+				Models: []CatalogModel{{
+					DeviceIdentifier: "apple,j313",
+					Status:           "enabled",
+					PayloadDigest:    "sha256:" + payloadSHA,
+					EvidenceRevision: "omarchy-mac-edge-test",
+					PayloadArtifact:  CatalogArtifact{SourceURL: srv.URL + "/payload.zip"},
+					MetadataArtifact: CatalogArtifact{SourceURL: srv.URL + "/installer_data.json"},
+				}},
+			}
+			rawCat, _ := json.Marshal(cat)
+			sig := ed25519.Sign(priv, rawCat)
+			env := signedCatalogEnvelope{
+				SchemaVersion: 1,
+				Catalog:       base64.StdEncoding.EncodeToString(rawCat),
+				Signature:     base64.StdEncoding.EncodeToString(sig),
+			}
+			_ = json.NewEncoder(w).Encode(env)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	// Seed a partial .part file to test HTTP Range resume, plus 2 old zips to test LRU prune.
+	cacheDir := t.TempDir()
+	old1 := filepath.Join(cacheDir, strings.Repeat("a", 64)+".zip")
+	old2 := filepath.Join(cacheDir, strings.Repeat("b", 64)+".zip")
+	_ = os.WriteFile(old1, []byte("old1"), 0o644)
+	_ = os.WriteFile(old2, []byte("old2"), 0o644)
+	_ = os.Chtimes(old1, time.Now().Add(-2*time.Hour), time.Now().Add(-2*time.Hour))
+	_ = os.Chtimes(old2, time.Now().Add(-1*time.Hour), time.Now().Add(-1*time.Hour))
+	partPath := filepath.Join(cacheDir, payloadSHA+".zip.part")
+	_ = os.WriteFile(partPath, payloadBytes[:500], 0o644)
+
+	cache := &ImageCache{
+		Dir:           cacheDir,
+		MaxZips:       2,
+		Client:        srv.Client(),
+		CatalogPubKey: pub,
+	}
+
+	// Untrusted device without forceStub fails.
+	if _, err := cache.Resolve(context.Background(), apiImageSourceChannel(srv.URL+"/catalog-edge.signed.json"), "apple,j815", false, nil); err == nil {
+		t.Fatal("expected refusal for unlisted bring-up device without forceStub")
+	}
+
+	// Listed device succeeds, resumes download, parses supported_fw, and prunes oldest zip.
+	resolved, err := cache.Resolve(context.Background(), apiImageSourceChannel(srv.URL+"/catalog-edge.signed.json"), "apple,j313", false, nil)
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if resolved.SHA256 != payloadSHA || len(resolved.SupportedFW) != 2 {
+		t.Fatalf("unexpected resolved: %+v", resolved)
+	}
+	if _, err := os.Stat(old1); !os.IsNotExist(err) {
+		t.Errorf("expected oldest cached zip %s to be pruned", old1)
+	}
+	if _, err := os.Stat(old2); err != nil {
+		t.Errorf("expected newer cached zip %s to remain", old2)
+	}
+
+	// Tampered signature must fail VerifyCatalogEnvelope.
+	badEnv := signedCatalogEnvelope{
+		SchemaVersion: 1,
+		Catalog:       base64.StdEncoding.EncodeToString([]byte(`{"schemaVersion":4,"sequence":1}`)),
+		Signature:     base64.StdEncoding.EncodeToString(make([]byte, ed25519.SignatureSize)),
+	}
+	badBytes, _ := json.Marshal(badEnv)
+	if _, err := VerifyCatalogEnvelope(badBytes, pub); err == nil {
+		t.Fatal("expected VerifyCatalogEnvelope to reject bad signature")
+	}
+}
+
+func TestInspectSlotAIsolationAndRewriteFstab(t *testing.T) {
+	root := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(root, "etc/mkinitcpio.conf.d"), 0o755)
+	fstab := "# comment 4F4D-5801 stays\nUUID=4F4D-5801 /boot/efi vfat defaults 0 2\nUUID=4f4d5801-424f-4f54-8000-000000000001 /boot ext4 defaults 0 2\n"
+	_ = os.WriteFile(filepath.Join(root, "etc/fstab"), []byte(fstab), 0o644)
+
+	stockParts := []lsblkDevice{
+		{Path: "/dev/nvme0n1p4", UUID: OmarchyStockESPUUID, MountPoint: "/boot/efi"},
+		{Path: "/dev/nvme0n1p5", UUID: OmarchyStockBootUUID, MountPoint: "/boot"},
+		{Path: "/dev/nvme0n1p6", UUID: OmarchyStockRootUUID, MountPoint: "/"},
+	}
+	st := inspectSlotAFromParts(root, stockParts)
+	if st.Isolated() {
+		t.Fatal("stock Slot A should not report Isolated()")
+	}
+	if len(st.Problems) != 5 {
+		t.Fatalf("expected 5 problems, got %d: %v", len(st.Problems), st.Problems)
+	}
+
+	rewritten := RewriteFstabUUID(fstab, OmarchyStockESPUUID, slotADefaultESPUUID)
+	rewritten = RewriteFstabUUID(rewritten, OmarchyStockBootUUID, slotADefaultBootUUID)
+	if !strings.Contains(rewritten, "# comment 4F4D-5801 stays") {
+		t.Error("comment line in fstab should not be rewritten")
+	}
+	if fstabHasStockUUID(rewritten) {
+		t.Errorf("rewritten fstab still has stock UUID:\n%s", rewritten)
+	}
+
+	_ = os.WriteFile(filepath.Join(root, "etc/fstab"), []byte(rewritten), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "etc/mkinitcpio.conf.d/99-slot-a-isolate.conf"), []byte(slotAIsolateMkinitcpioBody), 0o644)
+	isolatedParts := []lsblkDevice{
+		{Path: "/dev/nvme0n1p4", UUID: slotADefaultESPUUID, MountPoints: []string{"/boot/efi"}},
+		{Path: "/dev/nvme0n1p5", UUID: slotADefaultBootUUID, MountPoints: []string{"/boot"}},
+		{Path: "/dev/nvme0n1p6", UUID: "e3d135be-6632-4424-8298-dfc0f8224007", Children: []lsblkDevice{
+			{Path: "/dev/mapper/root", UUID: "eb034d46-2ea7-40e4-8917-770ab150ed21", MountPoints: []string{"/home", "/var/log", "/var/cache/pacman/pkg", "/"}},
+		}},
+	}
+	st2 := inspectSlotAFromParts(root, isolatedParts)
+	if !st2.Isolated() {
+		t.Fatalf("expected isolated Slot A, got problems: %v", st2.Problems)
+	}
+}

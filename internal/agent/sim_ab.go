@@ -1,0 +1,113 @@
+package agent
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/omacom/omarchy-maclab/internal/api"
+)
+
+// SimImageBehavior configures how Sim handles CmdImageFlash and CmdImageHarvest
+// in server end-to-end tests.
+type SimImageBehavior struct {
+	FlashErr   error
+	Unchanged  bool
+	Harvest    *api.ImageHarvestResult
+	HarvestErr error
+	Files      map[string][]byte // relative paths written into outDir during HarvestImage
+}
+
+// SetImageBehavior installs a simulated A/B image behavior on Sim.
+func (s *Sim) SetImageBehavior(b *SimImageBehavior) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.imageBehavior = b
+}
+
+// FlashImage simulates flashing Slot B on Sim.
+func (s *Sim) FlashImage(ctx context.Context, job string, a api.ImageFlashArgs, fetch Fetcher) (*api.ImageFlashResult, error) {
+	s.mu.Lock()
+	b := s.imageBehavior
+	s.mu.Unlock()
+	if b != nil && b.FlashErr != nil {
+		if b.Unchanged {
+			return nil, stageUnchanged(b.FlashErr)
+		}
+		return nil, b.FlashErr
+	}
+	if a.Source.Artifact != "" && fetch != nil {
+		tmp := filepath.Join(os.TempDir(), "sim-image-"+a.Source.Artifact+".zip")
+		if err := fetch(ctx, a.Source.Artifact, tmp); err != nil {
+			return nil, stageUnchanged(fmt.Errorf("fetch image artifact: %w", err))
+		}
+		defer os.Remove(tmp)
+	}
+	sha := a.Source.SHA256
+	if sha == "" {
+		sha = a.Source.Artifact
+	}
+	if sha == "" {
+		sha = strings.Repeat("e", 64)
+	}
+	return &api.ImageFlashResult{
+		RunID:            a.RunID,
+		PayloadSHA256:    sha,
+		Lane:             a.Source.EffectiveLane(),
+		StubVersion:      "26.6.2",
+		Stage1Mode:       Stage1ModeMachO,
+		SlotBIndex:       "3",
+		SlotBESPPartUUID: "191f1ccf-9e6f-4d2b-bcf8-58f55f8a3d92",
+		FlashSeconds:     0.1,
+	}, nil
+}
+
+// HarvestImage simulates mounting Slot B `@log` read-only and returning results.
+func (s *Sim) HarvestImage(ctx context.Context, job, runID, outDir string) (*api.ImageHarvestResult, error) {
+	s.mu.Lock()
+	b := s.imageBehavior
+	s.mu.Unlock()
+	if b != nil && b.HarvestErr != nil {
+		return nil, b.HarvestErr
+	}
+	if outDir != "" {
+		files := map[string][]byte{
+			"summary.txt":       []byte("run_id=" + runID + "\nboot_check_ok=true\n"),
+			"slotb-journal.txt": []byte("sim slotb journal ok\n"),
+		}
+		if b != nil && len(b.Files) > 0 {
+			files = b.Files
+		}
+		for rel, content := range files {
+			dst := filepath.Join(outDir, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+				return nil, err
+			}
+			if err := os.WriteFile(dst, content, 0o644); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if b != nil && b.Harvest != nil {
+		res := *b.Harvest
+		if res.RunID == "" {
+			res.RunID = runID
+		}
+		return &res, nil
+	}
+	return &api.ImageHarvestResult{
+		RunID:         runID,
+		ReachedSlotB:  true,
+		Kernel:        "7.3.0-14-1-ARCH",
+		Cmdline:       "root=UUID=4f4d5801-524f-4f54-8000-000000000001 rw panic=10 watchdog.open_timeout=180 systemd.watchdog_sec=0",
+		DTEspPartUUID: "191f1ccf-9e6f-4d2b-bcf8-58f55f8a3d92",
+		EncryptPhase:  "declined",
+		FirstBootDone: true,
+		BootCheckOK:   true,
+		DesktopReady:  true,
+		Tests:         []api.TestResult{{Name: "boot-health", Passed: true}},
+		DurationSec:   12.3,
+	}, nil
+}

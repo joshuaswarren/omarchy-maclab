@@ -278,7 +278,7 @@ func describeWindow(s window.Settings, now time.Time) string {
 // cleanup, recording its Known-good kernel) runs whenever labd asks.
 func windowGated(kind string) bool {
 	switch kind {
-	case api.CmdCollect, api.CmdCollectLost, api.CmdCleanup, api.CmdRecordKnownGood, api.CmdCandidateResult, api.CmdCandidateCleanup:
+	case api.CmdCollect, api.CmdCollectLost, api.CmdCleanup, api.CmdRecordKnownGood, api.CmdCandidateResult, api.CmdCandidateCleanup, api.CmdImageHarvest:
 		return false
 	case api.CmdSignIn:
 		return false // its Volunteer signs their own Mac in whenever they like

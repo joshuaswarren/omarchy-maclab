@@ -97,6 +97,10 @@ const usage = `lab: run kernels and tests on the Macs of Omarchy Mac Lab
                                       for 12 months: never put a secret in a command
   lab run <device> [--kernel <file|sha256|build-id|github-url>] [--cmdline ".."] [--cmdline-base known-good|default|"<cmdline>"] [--cmdline-strip "glob .."] [--verbose-boot] [--test boot-health] [--gui-test gui-smoke]
                    [--script t.sh] [--gui-script t.sh] [--boot-timeout 240] [--script-timeout 90m] [--publish] [--omt-allow ids] [--no-wait]
+  lab image <device> (--channel stable|rc|edge | --image-url URL --sha256 HEX | --image-file PATH) [--lane L]
+                     [--test boot-health] [--gui-test gui-smoke] [--script t.sh] [--gui-script t.sh] [--no-gui] [--copy-wifi] [--force-stub] [--allow-no-oob] [--no-wait]
+                                      flash a full Omarchy OS image onto Slot B of a leased Lab-owned Mac, boot it
+                                      once offline with watchdog protection, and harvest results and logs from @log
   lab crashtest <device>              deliberately panic the Mac and check it recovers by itself
   lab pack --build <O= dir> [-o kernel.tar.zst]    package a kernel build for lab run
   lab jobs [device] | lab job <id> | lab wait <id> | lab cancel <id> | lab logs <id> [file]
@@ -168,7 +172,7 @@ var version = "dev"
 var (
 	commands = []string{
 		"boot-test", "login", "builder", "status", "enroll", "remove", "device", "baseline", "build", "package",
-		"builds", "build-log", "build-get", "exec", "run", "crashtest", "pack", "jobs", "job", "wait", "cancel",
+		"builds", "build-log", "build-get", "exec", "run", "image", "crashtest", "pack", "jobs", "job", "wait", "cancel",
 		"logs", "gate", "exclude", "retry", "publish", "lease", "release", "installed", "reset", "oob", "audit",
 		"upload", "agent-update", "macos", "controller", "mcp", "version", "set", "compare", "bench", "perf",
 		"sign-in", "test", "lend", "autounlock",
@@ -467,6 +471,9 @@ func dispatch(ctx context.Context, c *client.Client, cmd string, args []string) 
 			return err
 		}
 		return submit(ctx, c, api.JobSpec{Device: pos[0], Crash: "panic", RecoveryMode: *mode, RecoveryTransaction: *transaction, Holder: holder()}, *noWait)
+
+	case "image":
+		return runImageCommand(ctx, c, args)
 
 	case "run":
 		mode := fs.String("recovery-mode", "", "network-only (empty inherits current policy)")
@@ -1107,6 +1114,16 @@ func printJob(j *api.Job, events bool) {
 		fmt.Printf("  booted %s in %.0fs\n", r.BootKernel, r.BootSeconds)
 		if r.BootCmdline != "" {
 			fmt.Printf("  cmdline: %s\n", r.BootCmdline)
+		}
+	}
+	if im := r.Image; im != nil {
+		if im.Flash != nil {
+			fmt.Printf("  image: lane=%s sha256=%s stage1=%s stub=%s flashed=%.1fs\n",
+				im.Flash.Lane, im.Flash.PayloadSHA256[:min(12, len(im.Flash.PayloadSHA256))], im.Flash.Stage1Mode, im.Flash.StubVersion, im.Flash.FlashSeconds)
+		}
+		if im.Harvest != nil {
+			fmt.Printf("  slot B: reached=%v first_boot=%v boot_check=%v desktop=%v failed_units=%d\n",
+				im.Harvest.ReachedSlotB, im.Harvest.FirstBootDone, im.Harvest.BootCheckOK, im.Harvest.DesktopReady, len(im.Harvest.FailedUnits))
 		}
 	}
 	for _, t := range r.Tests {

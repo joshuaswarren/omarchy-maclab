@@ -118,6 +118,8 @@ type Sim struct {
 	armFail func(arm int) (wrote bool, err error) // see FailArm
 	arms    int
 	bootOps []string // see BootOps
+
+	imageBehavior *SimImageBehavior
 	// rebootFails and cancelFails are how many plain reboots and one-shot
 	// cancels fail before they work again; see FailReboots and FailCancels.
 	rebootFails, cancelFails int
