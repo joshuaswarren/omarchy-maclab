@@ -122,6 +122,7 @@ func (r *jobRun) imageRun(ctx context.Context) (string, string) {
 		flashRes.FlashSeconds, short(flashRes.PayloadSHA256), flashRes.Stage1Mode, flashRes.SlotBIndex)
 
 	// Wait for Slot B to run offline and reboot back to Slot A (new BootID, not a lab entry).
+	bootStart := r.s.now()
 	r.state(api.JobBooting)
 	waitBudget := time.Duration(deadlineSec)*time.Second + 2*r.boot + 5*time.Minute
 	returnedToSlotA := func() bool {
@@ -150,6 +151,7 @@ func (r *jobRun) imageRun(ctx context.Context) (string, string) {
 			return api.OutcomeLostContact, fmt.Sprintf("Slot A did not return from Slot B within %s (no OOB reset available): %v", waitBudget, err)
 		}
 	}
+	roundTripSec := r.s.now().Sub(bootStart).Seconds()
 
 	r.skipRestore = true // Slot A is back on its persistent default boot; no staged kernel to restore.
 	r.state(api.JobCollecting)
@@ -168,7 +170,11 @@ func (r *jobRun) imageRun(ctx context.Context) (string, string) {
 		j.Result.Booted = harvestRes.ReachedSlotB
 		j.Result.BootKernel = harvestRes.Kernel
 		j.Result.BootCmdline = harvestRes.Cmdline
-		j.Result.BootSeconds = harvestRes.DurationSec
+		if roundTripSec > 0 {
+			j.Result.BootSeconds = roundTripSec
+		} else {
+			j.Result.BootSeconds = harvestRes.DurationSec
+		}
 		j.Result.Tests = append([]api.TestResult(nil), harvestRes.Tests...)
 		j.Result.Logs = append(j.Result.Logs, harvestRes.Files...)
 	})
