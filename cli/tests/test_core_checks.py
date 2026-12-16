@@ -912,6 +912,40 @@ class GpuTest(unittest.TestCase):
         self.assertEqual(found["gpu.vulkan"]["evidence"], [
             "Apple M4 (G16G B0): Borealis, Mesa 26.3.0-devel (git-8f013bf96b), Borealis, derived from Honeykrisp, Vulkan 1.4.363"])
 
+    def test_aurora_icd_manifest_is_accepted_in_place_of_asahi_icd(self):
+        # Mesa aurora-7.3.0-13+ ships aurora_icd.aarch64.json instead of asahi_icd.aarch64.json.
+        rec = copy.deepcopy(M2_MAX)
+        rec["dirs"]["/usr/share/vulkan/icd.d"] = ["aurora_icd.aarch64.json"]
+        answer(rec, ["vulkaninfo", "--summary"], 0, stdout=VULKANINFO_BOREALIS)
+
+        _, _, report = run(rec)
+
+        found = results(report)
+        self.assertEqual(found["gpu.vulkan"]["status"], "pass")
+        self.assertEqual(found["gpu.vulkan"]["evidence"], [
+            "Apple M4 (G16G B0): Borealis, Mesa 26.3.0-devel (git-8f013bf96b), Borealis, derived from Honeykrisp, Vulkan 1.4.363"])
+
+    def test_aurora_icd_manifest_passes_without_vulkaninfo_when_gpu_bound(self):
+        rec = copy.deepcopy(M2_MAX)
+        rec["dirs"]["/usr/share/vulkan/icd.d"] = ["aurora_icd.aarch64.json"]
+
+        _, _, report = run(rec)
+
+        found = results(report)
+        self.assertEqual(found["gpu.vulkan"]["status"], "pass")
+        self.assertEqual(found["gpu.vulkan"]["evidence"][0], "Aurora Vulkan driver installed (aurora_icd.aarch64.json)")
+
+    def test_disabled_or_foreign_arch_aurora_icd_filenames_are_rejected(self):
+        for bad in ("aurora_icd.aarch64.json.disabled", "aurora_icd.x86_64.json", "aurora_icd"):
+            with self.subTest(icd=bad):
+                rec = copy.deepcopy(M2_MAX)
+                rec["dirs"]["/usr/share/vulkan/icd.d"] = [bad]
+
+                _, _, report = run(rec)
+
+                found = results(report)
+                self.assertEqual(found["gpu.vulkan"]["status"], "fail")
+
     def test_a_software_vulkan_device_alone_still_fails(self):
         rec = copy.deepcopy(M2_MAX)
         answer(rec, ["vulkaninfo", "--summary"], 0, stdout="Devices:\n========\nGPU0:\n\tdeviceName         = llvmpipe (LLVM 21.1.0, 128 bits)\n"

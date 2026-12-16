@@ -317,14 +317,21 @@ func resolve(m Manifest, n string) (string, error) {
 	}
 	return "", errors.New("link depth")
 }
-func provider(m Manifest, base string) (string, error) {
+func provider(m Manifest, bases ...string) (string, error) {
 	var found string
 	for n, f := range m.Files {
 		b := path.Base(n)
 		if path.Dir(n) != "usr/lib" {
 			continue
 		}
-		if b == base || strings.HasPrefix(b, base+".") {
+		matched := false
+		for _, base := range bases {
+			if b == base || strings.HasPrefix(b, base+".") {
+				matched = true
+				break
+			}
+		}
+		if matched {
 			if f.Link != "" {
 				continue
 			}
@@ -335,7 +342,7 @@ func provider(m Manifest, base string) (string, error) {
 		}
 	}
 	if found == "" {
-		return "", fmt.Errorf("missing staged provider %s", base)
+		return "", fmt.Errorf("missing staged provider %s", strings.Join(bases, "/"))
 	}
 	return resolve(m, found)
 }
@@ -354,7 +361,7 @@ func finalize(m *Manifest, links map[string]string) error {
 	if e != nil {
 		return e
 	}
-	m.Providers["vulkan"], e = provider(*m, "libvulkan_asahi.so")
+	m.Providers["vulkan"], e = provider(*m, "libvulkan_aurora.so", "libvulkan_asahi.so")
 	if e != nil {
 		return e
 	}
@@ -372,14 +379,29 @@ func finalize(m *Manifest, links map[string]string) error {
 	// Original package descriptors must exist and name the actual native roles.
 	// Relocation changes only library_path in derived copies; it does not invent
 	// missing packaging or silently repair a mismatched ICD/provider split.
-	descriptors := []struct{ rel, role string }{{"usr/share/vulkan/icd.d/asahi_icd.aarch64.json", "vulkan"}, {"usr/share/glvnd/egl_vendor.d/50_mesa.json", "egl"}}
+	descriptors := []struct {
+		rels []string
+		role string
+	}{
+		{[]string{"usr/share/vulkan/icd.d/aurora_icd.aarch64.json", "usr/share/vulkan/icd.d/asahi_icd.aarch64.json"}, "vulkan"},
+		{[]string{"usr/share/glvnd/egl_vendor.d/50_mesa.json"}, "egl"},
+	}
 	parsed := map[string]map[string]any{}
 	for _, d := range descriptors {
-		f, ok := m.Files[d.rel]
-		if !ok || f.Link != "" || f.Size > 65536 {
+		var rel string
+		for _, candidate := range d.rels {
+			if _, ok := m.Files[candidate]; ok {
+				if rel != "" {
+					return errors.New("ambiguous package vendor descriptor")
+				}
+				rel = candidate
+			}
+		}
+		f, ok := m.Files[rel]
+		if rel == "" || !ok || f.Link != "" || f.Size > 65536 {
 			return errors.New("missing/nonregular package vendor descriptor")
 		}
-		b, err := Read(filepath.Join(m.Root, d.rel), 65536)
+		b, err := Read(filepath.Join(m.Root, rel), 65536)
 		if err != nil {
 			return err
 		}

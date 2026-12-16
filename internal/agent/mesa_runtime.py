@@ -9,9 +9,9 @@ from pathlib import Path
 
 MAX_FILE=512*1024*1024
 CAP=4*1024*1024
-FAULT=re.compile(r'BUG:|Oops:|Kernel panic|soft lockup|RCU.*stall|WARNING:|(?:asahi|agx|gpu).*(?:fault|timed? ?out|reset|hang)|(?:DART|apple-dart).*fault|AOP.*(?:crash|panic)|Out of memory:|oom-kill:|I/O error|BTRFS.*(?:error|corrupt)|GPU memory accounting underflow|Bad rss-counter state|Vm::Drop: deferred user unmap failed|VM create: closing unpublished VM failed',re.I)
+FAULT=re.compile(r'BUG:|Oops:|Kernel panic|soft lockup|RCU.*stall|WARNING:|(?:asahi|aurora|agx|gpu).*\b(?:fault|timed? ?out|reset|hang)\b|(?:DART|apple-dart).*fault|AOP.*(?:crash|panic)|Out of memory:|oom-kill:|I/O error|BTRFS.*(?:error|corrupt)|GPU memory accounting underflow|Bad rss-counter state|Vm::Drop: deferred user unmap failed|VM create: closing unpublished VM failed',re.I)
 SOFTWARE=re.compile(r'llvmpipe|softpipe|lavapipe|swrast|software raster|MoltenVK',re.I)
-GRAPHICS=re.compile(r'^(?:lib(?:vulkan|EGL|GLX|GLdispatch|GLES|OpenGL|GL\.|gallium|gbm|VkLayer|LLVM|drm)|.*_(?:dri|gbm)\.so|asahi.*\.so)')
+GRAPHICS=re.compile(r'^(?:lib(?:vulkan|EGL|GLX|GLdispatch|GLES|OpenGL|GL\.|gallium|gbm|VkLayer|LLVM|drm)|.*_(?:dri|gbm)\.so|(?:asahi|aurora).*\.so)')
 class Stop(RuntimeError):pass
 def need(value,msg):
     if not value:raise Stop(msg)
@@ -268,7 +268,7 @@ def graphics_rows(text,manifest,pins,pid=None,birth=None):
         if Path(path).is_relative_to(root):
             rel=str(Path(path).relative_to(root));v=manifest['files'].get(rel);need(v and not v.get('link') and v.get('sha256'),'unfrozen staged map');row.update(expected_sha=v['sha256'],rel=rel)
         else:
-            need(path in pins,'unfrozen external graphics map');row.update(expected_sha=pins[path]['sha256'],system=bool(re.match(r'libgallium|libEGL_mesa|libvulkan_asahi',base)))
+            need(path in pins,'unfrozen external graphics map');row.update(expected_sha=pins[path]['sha256'],system=bool(re.match(r'libgallium|libEGL_mesa|libvulkan_(?:asahi|aurora)',base)))
         rows.append(row);need(len(rows)<=4096,'graphics mapping budget')
     return rows
 

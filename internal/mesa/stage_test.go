@@ -252,3 +252,80 @@ func TestOfficialArchiveStagesOnlyExactReviewedCASBytes(t *testing.T) {
 		})
 	}
 }
+
+func TestFinalizeAuroraAndLegacyVulkanProviders(t *testing.T) {
+	write := func(t *testing.T, m *Manifest, rel, body string) {
+		t.Helper()
+		full := filepath.Join(m.Root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0644); err != nil {
+			t.Fatal(err)
+		}
+		m.Files[rel] = File{Size: int64(len(body)), SHA256: Sum([]byte(body))}
+	}
+	baseManifest := func(t *testing.T) *Manifest {
+		t.Helper()
+		prefix := t.TempDir()
+		m := &Manifest{Prefix: prefix, Root: filepath.Join(prefix, "root"), Files: map[string]File{}}
+		write(t, m, "usr/lib/libEGL_mesa.so.0.0.0", "EGL")
+		write(t, m, "usr/lib/libgallium-27-devel.so", "Gallium")
+		m.Files["usr/lib/libEGL_mesa.so.0"] = File{Link: "libEGL_mesa.so.0.0.0"}
+		write(t, m, "usr/share/glvnd/egl_vendor.d/50_mesa.json", `{"file_format_version":"1.0.0","ICD":{"library_path":"libEGL_mesa.so.0"}}`)
+		return m
+	}
+
+	t.Run("aurora provider and descriptor", func(t *testing.T) {
+		m := baseManifest(t)
+		write(t, m, "usr/lib/libvulkan_aurora.so", "VK aurora")
+		write(t, m, "usr/share/vulkan/icd.d/aurora_icd.aarch64.json", `{"file_format_version":"1.0.1","ICD":{"library_path":"/usr/lib/libvulkan_aurora.so","api_version":"1.4.363"}}`)
+		if err := finalize(m, map[string]string{"usr/lib/libEGL_mesa.so.0": "libEGL_mesa.so.0.0.0"}); err != nil {
+			t.Fatal(err)
+		}
+		if m.Providers["vulkan"] != "usr/lib/libvulkan_aurora.so" {
+			t.Fatalf("vulkan provider = %q", m.Providers["vulkan"])
+		}
+	})
+
+	t.Run("legacy asahi provider and descriptor", func(t *testing.T) {
+		m := baseManifest(t)
+		write(t, m, "usr/lib/libvulkan_asahi.so", "VK asahi")
+		write(t, m, "usr/share/vulkan/icd.d/asahi_icd.aarch64.json", `{"file_format_version":"1.0.1","ICD":{"library_path":"/usr/lib/libvulkan_asahi.so","api_version":"1.4.363"}}`)
+		if err := finalize(m, map[string]string{"usr/lib/libEGL_mesa.so.0": "libEGL_mesa.so.0.0.0"}); err != nil {
+			t.Fatal(err)
+		}
+		if m.Providers["vulkan"] != "usr/lib/libvulkan_asahi.so" {
+			t.Fatalf("vulkan provider = %q", m.Providers["vulkan"])
+		}
+	})
+
+	t.Run("rejects both providers", func(t *testing.T) {
+		m := baseManifest(t)
+		write(t, m, "usr/lib/libvulkan_aurora.so", "VK aurora")
+		write(t, m, "usr/lib/libvulkan_asahi.so", "VK asahi")
+		write(t, m, "usr/share/vulkan/icd.d/aurora_icd.aarch64.json", `{"file_format_version":"1.0.1","ICD":{"library_path":"/usr/lib/libvulkan_aurora.so","api_version":"1.4.363"}}`)
+		if err := finalize(m, map[string]string{"usr/lib/libEGL_mesa.so.0": "libEGL_mesa.so.0.0.0"}); err == nil {
+			t.Fatal("expected ambiguous provider error")
+		}
+	})
+
+	t.Run("rejects both descriptors", func(t *testing.T) {
+		m := baseManifest(t)
+		write(t, m, "usr/lib/libvulkan_aurora.so", "VK aurora")
+		write(t, m, "usr/share/vulkan/icd.d/aurora_icd.aarch64.json", `{"file_format_version":"1.0.1","ICD":{"library_path":"/usr/lib/libvulkan_aurora.so","api_version":"1.4.363"}}`)
+		write(t, m, "usr/share/vulkan/icd.d/asahi_icd.aarch64.json", `{"file_format_version":"1.0.1","ICD":{"library_path":"/usr/lib/libvulkan_aurora.so","api_version":"1.4.363"}}`)
+		if err := finalize(m, map[string]string{"usr/lib/libEGL_mesa.so.0": "libEGL_mesa.so.0.0.0"}); err == nil {
+			t.Fatal("expected ambiguous descriptor error")
+		}
+	})
+
+	t.Run("rejects mismatched descriptor library_path", func(t *testing.T) {
+		m := baseManifest(t)
+		write(t, m, "usr/lib/libvulkan_aurora.so", "VK aurora")
+		write(t, m, "usr/share/vulkan/icd.d/aurora_icd.aarch64.json", `{"file_format_version":"1.0.1","ICD":{"library_path":"/usr/lib/libvulkan_asahi.so","api_version":"1.4.363"}}`)
+		if err := finalize(m, map[string]string{"usr/lib/libEGL_mesa.so.0": "libEGL_mesa.so.0.0.0"}); err == nil {
+			t.Fatal("expected mismatched provider error")
+		}
+	})
+}

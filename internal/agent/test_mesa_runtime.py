@@ -28,6 +28,23 @@ class RuntimeTests(unittest.TestCase):
    with self.assertRaises(m.Stop):m.admit_probe('gl',bad,seen,manifest)
   for change in ({'render_node':False},{'system':True},{'files':{'usr/lib/libEGL_mesa.so'}}):
    with self.assertRaises(m.Stop):m.admit_probe('gl',text,{**seen,**change},manifest)
+ def test_aurora_vulkan_library_is_classified_as_graphics_and_system_pin(self):
+  self.assertIsNotNone(m.GRAPHICS.match('libvulkan_aurora.so'))
+  self.assertIsNotNone(m.GRAPHICS.match('aurora_dri.so'))
+  self.assertIsNotNone(m.GRAPHICS.match('aurora_icd.so'))
+  with self.assertRaises(m.Stop):
+   m.validate_journal((json.dumps({'_BOOT_ID':'ab'*16,'MESSAGE':'aurora: command timeout'})+'\n').encode(),'ab'*16)
+  for benign in ('aurora: power state changed','aurora: using default configuration'):
+   m.validate_journal((json.dumps({'_BOOT_ID':'ab'*16,'MESSAGE':benign})+'\n').encode(),'ab'*16)
+  with tempfile.TemporaryDirectory() as d:
+   root=Path(d)/'root';staged=root/'usr/lib/libvulkan_aurora.so';staged.parent.mkdir(parents=True);staged.write_bytes(b'VK');sst=staged.stat()
+   sline=f'1000-2000 r-xp 0000 {os.major(sst.st_dev):x}:{os.minor(sst.st_dev):x} {sst.st_ino} {staged}\n'
+   srows=m.graphics_rows(sline,{'root':str(root),'files':{'usr/lib/libvulkan_aurora.so':{'sha256':'1'*64}}},{})
+   self.assertEqual(len(srows),1);self.assertEqual(srows[0]['rel'],'usr/lib/libvulkan_aurora.so');self.assertFalse(srows[0]['system'])
+   ext=Path(d)/'libvulkan_aurora.so';ext.write_bytes(b'VK');st=ext.stat()
+   line=f'1000-2000 r-xp 0000 {os.major(st.st_dev):x}:{os.minor(st.st_dev):x} {st.st_ino} {ext}\n'
+   rows=m.graphics_rows(line,{'root':str(root),'files':{}},{str(ext):{'sha256':'0'*64}})
+   self.assertEqual(len(rows),1);self.assertTrue(rows[0]['system'])
  def test_mapped_regular_unknown_drift_and_deleted(self):
   with tempfile.TemporaryDirectory() as d:
    root=Path(d)/'root';p=root/'usr/lib/libvulkan_asahi.so';p.parent.mkdir(parents=True);p.write_bytes(b'VK');st=p.stat();line=f'1000-2000 r-xp 0000 {os.major(st.st_dev):x}:{os.minor(st.st_dev):x} {st.st_ino} {p}\n';manifest={'root':str(root),'files':{'usr/lib/libvulkan_asahi.so':{'sha256':m.sha(p)}}};found,system=m.graphics_maps(line,manifest,{},mapped_reference=lambda r,p:os.open(p,os.O_PATH|os.O_NOFOLLOW));self.assertEqual(found,{'usr/lib/libvulkan_asahi.so'});self.assertFalse(system)
