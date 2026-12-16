@@ -376,3 +376,20 @@ func TestInspectSlotAIsolationAndRewriteFstab(t *testing.T) {
 		t.Fatalf("expected isolated Slot A, got problems: %v", st2.Problems)
 	}
 }
+
+func TestABReadDTEspPartUUID(t *testing.T) {
+	dir := t.TempDir()
+	if got := readDTEspPartUUID(dir); got != "" {
+		t.Fatalf("empty dir = %q, want empty", got)
+	}
+	// Legacy asahi, fallback works when aurora, is absent.
+	_ = os.WriteFile(filepath.Join(dir, "asahi,efi-system-partition"), []byte("11111111-2222-3333-4444-555555555555\x00"), 0o644)
+	if got := readDTEspPartUUID(dir); got != "11111111-2222-3333-4444-555555555555" {
+		t.Fatalf("asahi fallback = %q", got)
+	}
+	// aurora, takes precedence when present.
+	_ = os.WriteFile(filepath.Join(dir, "aurora,efi-system-partition"), []byte("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\x00"), 0o644)
+	if got := readDTEspPartUUID(dir); got != "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" {
+		t.Fatalf("aurora precedence = %q", got)
+	}
+}

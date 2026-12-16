@@ -92,19 +92,52 @@ func TestABHarvesterScenarios(t *testing.T) {
 		}
 	})
 
-	t.Run("stale RunID rejected", func(t *testing.T) {
+	t.Run("stale RunID rejected even when journal and deadline exist", func(t *testing.T) {
 		logRoot := t.TempDir()
 		_ = os.MkdirAll(filepath.Join(logRoot, "maclab-ab"), 0o755)
+		_ = os.MkdirAll(filepath.Join(logRoot, "journal/abc123"), 0o755)
 		stale, _ := json.Marshal(api.ImageHarvestResult{RunID: "ab-old-run", ReachedSlotB: true, BootCheckOK: true})
 		_ = os.WriteFile(filepath.Join(logRoot, "maclab-ab/result.json"), stale, 0o644)
+		_ = os.WriteFile(filepath.Join(logRoot, "maclab-ab/deadline.txt"), []byte("maclab-ab-deadline: Slot B run ab-old-run exceeded 15m\n"), 0o644)
 
-		h := setupHarvester(t, logRoot, "", false)
+		h := setupHarvester(t, logRoot, "old journal line\n", false)
 		got, err := h.Harvest(context.Background(), "ab-expected", t.TempDir())
 		if err != nil {
 			t.Fatalf("Harvest: %v", err)
 		}
-		if got.ReachedSlotB || !strings.Contains(got.Error, "stale run") {
-			t.Fatalf("expected stale run error, got %+v", got)
+		if got.ReachedSlotB || got.DeadlineHit || !strings.Contains(got.Error, "stale run") {
+			t.Fatalf("expected stale run error with ReachedSlotB=false DeadlineHit=false, got %+v", got)
+		}
+	})
+
+	t.Run("symlinks in Slot B @log are never followed or copied to Slot A outDir", func(t *testing.T) {
+		secretFile := filepath.Join(t.TempDir(), "agent-secret.json")
+		_ = os.WriteFile(secretFile, []byte(`{"secret":"top-secret-token"}`), 0o600)
+
+		logRoot := t.TempDir()
+		_ = os.MkdirAll(filepath.Join(logRoot, "maclab-ab"), 0o755)
+		want, _ := json.Marshal(api.ImageHarvestResult{RunID: "ab-expected", ReachedSlotB: true, FirstBootDone: true})
+		_ = os.WriteFile(filepath.Join(logRoot, "maclab-ab/result.json"), want, 0o644)
+		if err := os.Symlink(secretFile, filepath.Join(logRoot, "maclab-ab/leak.txt")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(secretFile, filepath.Join(logRoot, "omarchy-mac-first-boot.log")); err != nil {
+			t.Fatal(err)
+		}
+
+		outDir := filepath.Join(t.TempDir(), "harvested")
+		h := setupHarvester(t, logRoot, "", false)
+		got, err := h.Harvest(context.Background(), "ab-expected", outDir)
+		if err != nil {
+			t.Fatalf("Harvest: %v", err)
+		}
+		if !got.ReachedSlotB {
+			t.Fatalf("expected ReachedSlotB=true, got %+v", got)
+		}
+		for _, forbidden := range []string{"leak.txt", "omarchy-mac-first-boot.log"} {
+			if _, err := os.Lstat(filepath.Join(outDir, forbidden)); !os.IsNotExist(err) {
+				t.Errorf("symlink %s must not be copied into outDir (err=%v)", forbidden, err)
+			}
 		}
 	})
 

@@ -246,4 +246,30 @@ func TestImageJobFailureModes(t *testing.T) {
 			t.Fatalf("outcome = %s (%s), want infra_error with flash refusal", j.Outcome, j.Summary)
 		}
 	})
+
+	t.Run("mid-flash failure skips generic Slot A restore", func(t *testing.T) {
+		l := newLabWith(t, labConfig{oob: true})
+		l.baseline()
+		takeTestLease(t, l, imageTestMaintainer, "tester")
+
+		l.sim.SetImageBehavior(&agent.SimImageBehavior{
+			FlashErr:  errors.New("stream boot.img: short write"),
+			Unchanged: false,
+		})
+		j := runAsMaintainer(t, l, api.JobSpec{
+			Device: l.name,
+			Holder: "tester",
+			Image: &api.ImageJobSpec{
+				Source: api.ImageSource{Channel: "edge"},
+			},
+		})
+		if j.Outcome != api.OutcomeInfra || !strings.Contains(j.Summary, "image flash failed") || strings.Contains(j.Summary, "restore failed") {
+			t.Fatalf("outcome = %s (%s), want clean infra_error without restore", j.Outcome, j.Summary)
+		}
+		for _, ev := range j.Events {
+			if strings.Contains(ev.Msg, "restoring") {
+				t.Errorf("unexpected restoring event on image job: %s", ev.Msg)
+			}
+		}
+	})
 }

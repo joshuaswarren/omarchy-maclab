@@ -127,14 +127,17 @@ func (h *ABHarvester) Harvest(ctx context.Context, wantRunID, outDir string) (*a
 
 	res := &api.ImageHarvestResult{RunID: wantRunID}
 	abDir := filepath.Join(mnt, "maclab-ab")
+	staleRun := false
 
-	// 1. Read structured result.json if Slot B completed its test runner.
+	// 1. Read structured result.json if Slot B completed its test runner
+	//    (regular file only, never follow symlinks from Slot B @log).
 	resultFile := filepath.Join(abDir, "result.json")
-	if b, rerr := os.ReadFile(resultFile); rerr == nil {
+	if b, rerr := readRegularFileCapped(resultFile, 4<<20); rerr == nil {
 		var parsed api.ImageHarvestResult
 		if uerr := json.Unmarshal(b, &parsed); uerr != nil {
 			res.Error = fmt.Sprintf("corrupt Slot B result.json: %v", uerr)
 		} else if wantRunID != "" && parsed.RunID != wantRunID {
+			staleRun = true
 			res.Error = fmt.Sprintf("Slot B @log holds stale run %q (expected %q): Slot B did not finish this run", parsed.RunID, wantRunID)
 		} else {
 			*res = parsed
@@ -144,23 +147,29 @@ func (h *ABHarvester) Harvest(ctx context.Context, wantRunID, outDir string) (*a
 		res.Error = fmt.Sprintf("read Slot B result.json: %v", rerr)
 	}
 
-	// 2. Check for hard deadline marker.
-	if b, derr := os.ReadFile(filepath.Join(abDir, "deadline.txt")); derr == nil && len(b) > 0 {
-		res.DeadlineHit = true
-		res.ReachedSlotB = true
-		if res.Error == "" {
-			res.Error = strings.TrimSpace(string(b))
+	// 2. Check for hard deadline marker (regular file only, and ignore if @log is a stale run).
+	if !staleRun {
+		if b, derr := readRegularFileCapped(filepath.Join(abDir, "deadline.txt"), 64<<10); derr == nil && len(b) > 0 {
+			msg := strings.TrimSpace(string(b))
+			if wantRunID == "" || !strings.Contains(msg, "Slot B run ") || strings.Contains(msg, "Slot B run "+wantRunID+" ") {
+				res.DeadlineHit = true
+				res.ReachedSlotB = true
+				if res.Error == "" {
+					res.Error = msg
+				}
+			}
 		}
 	}
 
-	// 3. Copy all files from @log/maclab-ab/ into outDir.
+	// 3. Copy regular files only from @log/maclab-ab/ into outDir (never copy
+	//    symlinks, which uploadDir would otherwise follow on Slot A).
 	if outDir != "" {
-		if _, serr := os.Stat(abDir); serr == nil {
-			_ = copyDirTree(abDir, outDir)
+		if st, serr := os.Lstat(abDir); serr == nil && st.IsDir() {
+			_ = copyRegularDirTree(abDir, outDir)
 		}
-		// Copy omarchy-mac-first-boot.log if present.
+		// Copy omarchy-mac-first-boot.log if it is a regular file (never follow symlinks).
 		fbLog := filepath.Join(mnt, "omarchy-mac-first-boot.log")
-		if _, serr := os.Stat(fbLog); serr == nil {
+		if st, serr := os.Lstat(fbLog); serr == nil && st.Mode().IsRegular() {
 			_ = copyFile(fbLog, filepath.Join(outDir, "omarchy-mac-first-boot.log"))
 		}
 	}
@@ -168,11 +177,15 @@ func (h *ABHarvester) Harvest(ctx context.Context, wantRunID, outDir string) (*a
 	// 4. Harvest Slot B's systemd journal from @log/journal (works even if Slot B
 	//    crashed or hung before maclab-ab-runner.service started).
 	journalDir := filepath.Join(mnt, "journal")
-	if ents, jerr := os.ReadDir(journalDir); jerr == nil && len(ents) > 0 {
-		if jout, rerr := h.readJournal(ctx, journalDir); rerr == nil && len(strings.TrimSpace(string(jout))) > 0 {
-			res.ReachedSlotB = true
-			if outDir != "" {
-				_ = os.WriteFile(filepath.Join(outDir, "slotb-journal.txt"), jout, 0o644)
+	if st, jstErr := os.Lstat(journalDir); jstErr == nil && st.IsDir() {
+		if ents, jerr := os.ReadDir(journalDir); jerr == nil && len(ents) > 0 {
+			if jout, rerr := h.readJournal(ctx, journalDir); rerr == nil && len(strings.TrimSpace(string(jout))) > 0 {
+				if !staleRun {
+					res.ReachedSlotB = true
+				}
+				if outDir != "" {
+					_ = os.WriteFile(filepath.Join(outDir, "slotb-journal.txt"), jout, 0o644)
+				}
 			}
 		}
 	}
@@ -190,8 +203,52 @@ func (h *ABHarvester) Harvest(ctx context.Context, wantRunID, outDir string) (*a
 }
 
 func fileExists(p string) bool {
-	st, err := os.Stat(p)
+	st, err := os.Lstat(p)
 	return err == nil && st.Mode().IsRegular()
+}
+
+func readRegularFileCapped(p string, limit int64) ([]byte, error) {
+	st, err := os.Lstat(p)
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", filepath.Base(p))
+	}
+	if st.Size() > limit {
+		return nil, fmt.Errorf("%s exceeds %d byte limit", filepath.Base(p), limit)
+	}
+	return os.ReadFile(p)
+}
+
+// copyRegularDirTree copies only regular files and real subdirectories from
+// src into dst, skipping symlinks and special files so untrusted Slot B logs
+// can never point uploadDir at Slot A files.
+func copyRegularDirTree(src, dst string) error {
+	return filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		info, err := os.Lstat(p)
+		if err != nil || !info.Mode().IsRegular() {
+			return nil
+		}
+		if err := copyFile(p, target); err != nil {
+			return err
+		}
+		return os.Chmod(target, info.Mode().Perm()&0o644)
+	})
 }
 
 func collectRelativeFiles(dir string) []string {

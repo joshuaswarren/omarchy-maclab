@@ -220,7 +220,7 @@ func (f *ABFlasher) Flash(ctx context.Context, jobID string, a api.ImageFlashArg
 		return nil, stageUnchanged(fmt.Errorf("load %s (run `sudo lab-agent ab-setup` first): %w", f.configPath(), err))
 	}
 
-	// 2. Verify Slot A is still the persistent default in asahi-bless and Slot B exists.
+	// 2. Verify Slot A is still the persistent default Linux volume in asahi-bless and Slot B exists.
 	vols, err := f.listVolumes(ctx)
 	if err != nil {
 		return nil, stageUnchanged(err)
@@ -393,11 +393,17 @@ func verifyBlessVolumesForAB(vs []blessVolume, slotAIdx, slotBIdx string) error 
 	if !foundA.Default {
 		return fmt.Errorf("refusing to flash: Slot A (index %s, %q) is no longer the persistent default in asahi-bless (%+v)", slotAIdx, foundA.Name, vs)
 	}
+	if !linuxVolume(foundA.Name) {
+		return fmt.Errorf("refusing to flash: Slot A (index %s, %q) does not look like a Linux/Omarchy volume", slotAIdx, foundA.Name)
+	}
 	if foundB == nil {
 		return fmt.Errorf("Slot B index %s not found in asahi-bless --list-volumes (%+v)", slotBIdx, vs)
 	}
 	if foundB.Default {
 		return fmt.Errorf("refusing to flash: Slot B (index %s, %q) is marked as persistent default", slotBIdx, foundB.Name)
+	}
+	if !linuxVolume(foundB.Name) {
+		return fmt.Errorf("refusing to flash: Slot B (index %s, %q) does not look like a Linux/Omarchy volume (asahi-bless indices may have shifted)", slotBIdx, foundB.Name)
 	}
 	return nil
 }
@@ -488,13 +494,13 @@ func (f *ABFlasher) flashESP(ctx context.Context, cfg *ABConfig, zipIndex map[st
 		}
 	}
 
-	// Remove everything on the ESP except asahi/ and vendorfw/.
+	// Remove everything on the ESP except asahi/ and vendorfw/ (case-insensitive for FAT32).
 	ents, err := os.ReadDir(mnt)
 	if err != nil {
 		return err
 	}
 	for _, e := range ents {
-		if e.Name() == "asahi" || e.Name() == "vendorfw" {
+		if isPreservedESPEntry(e.Name()) {
 			continue
 		}
 		if err := os.RemoveAll(filepath.Join(mnt, e.Name())); err != nil {
@@ -504,7 +510,7 @@ func (f *ABFlasher) flashESP(ctx context.Context, cfg *ABConfig, zipIndex map[st
 
 	// Extract payload ESP members according to the board layout.
 	for member, relDst := range espLayout {
-		if relDst == "asahi" || strings.HasPrefix(relDst, "asahi/") || relDst == "vendorfw" || strings.HasPrefix(relDst, "vendorfw/") {
+		if isPreservedESPPath(relDst) {
 			continue
 		}
 		zf := zipIndex[member]
@@ -664,24 +670,37 @@ func InjectSlotBOverlay(ctx context.Context, slotBRoot string, o OverlayOptions)
 		return err
 	}
 	needBench := false
-	for _, t := range o.Spec.Tests {
+	stagedTests := make([]api.TestSpec, len(o.Spec.Tests))
+	copy(stagedTests, o.Spec.Tests)
+	for i := range stagedTests {
+		t := &stagedTests[i]
 		if isBench(t.Builtin) {
 			needBench = true
-			if err := stageBenchFilesForSlotB(ctx, t, o.BenchCache, filepath.Join(slotBRoot, "var/cache/lab-bench"), o.Fetch); err != nil {
+			if err := stageBenchFilesForSlotB(ctx, *t, o.BenchCache, filepath.Join(slotBRoot, "var/cache/lab-bench"), o.Fetch); err != nil {
 				return fmt.Errorf("stage bench cache for %s: %w", t.Name, err)
 			}
 		}
 		if t.Script != "" {
-			if err := stageOfflineInput(ctx, t.Script, inputsDst, o.Fetch); err != nil {
+			sha, err := stageOfflineInput(ctx, t.Script, inputsDst, o.Fetch)
+			if err != nil {
 				return fmt.Errorf("stage script for test %s: %w", t.Name, err)
 			}
+			t.Script = sha
 		}
-		for _, p := range t.Payload {
-			if err := stageOfflineInput(ctx, p.SHA256, inputsDst, o.Fetch); err != nil {
-				return fmt.Errorf("stage payload %s for test %s: %w", p.Name, t.Name, err)
+		if len(t.Payload) > 0 {
+			payloads := make([]api.PayloadFile, len(t.Payload))
+			copy(payloads, t.Payload)
+			for j := range payloads {
+				sha, err := stageOfflineInput(ctx, payloads[j].SHA256, inputsDst, o.Fetch)
+				if err != nil {
+					return fmt.Errorf("stage payload %s for test %s: %w", payloads[j].Name, t.Name, err)
+				}
+				payloads[j].SHA256 = sha
 			}
+			t.Payload = payloads
 		}
 	}
+	o.Spec.Tests = stagedTests
 	if needBench && o.Log != nil {
 		o.Log("staged benchmark cache into Slot B /var/cache/lab-bench")
 	}
@@ -802,34 +821,33 @@ WantedBy=graphical.target
 	return nil
 }
 
-func stageOfflineInput(ctx context.Context, ref, inputsDst string, fetch Fetcher) error {
-	// If ref is a local path (CLI mode), hash it and copy under its sha256 AND
-	// also allow lookup by original ref if it's already a 64-hex sha256.
+func stageOfflineInput(ctx context.Context, ref, inputsDst string, fetch Fetcher) (string, error) {
 	if reSHA256.MatchString(ref) {
 		dst := filepath.Join(inputsDst, ref)
 		if _, err := os.Stat(dst); err == nil {
-			return nil
+			return ref, nil
 		}
 		if fetch == nil {
-			return fmt.Errorf("cannot fetch input %s without a labd Fetcher", ref)
+			return "", fmt.Errorf("cannot fetch input %s without a labd Fetcher", ref)
 		}
-		return fetch(ctx, ref, dst)
+		if err := fetch(ctx, ref, dst); err != nil {
+			return "", err
+		}
+		return ref, nil
 	}
 	st, err := os.Stat(ref)
 	if err != nil || !st.Mode().IsRegular() {
-		return fmt.Errorf("offline input %q is neither a 64-hex sha256 nor a regular local file", ref)
+		return "", fmt.Errorf("offline input %q is neither a 64-hex sha256 nor a regular local file", ref)
 	}
 	sha, err := fileSHA256(ref)
 	if err != nil {
-		return err
+		return "", err
 	}
 	dst := filepath.Join(inputsDst, sha)
 	if err := copyFile(ref, dst); err != nil {
-		return err
+		return "", err
 	}
-	// Also store under a deterministic name keyed by the original path hash if needed;
-	// ab-run resolves local paths by checking if file exists or matching sha256.
-	return nil
+	return sha, nil
 }
 
 func stageBenchFilesForSlotB(ctx context.Context, t api.TestSpec, hostCache, slotBCache string, fetch Fetcher) error {
@@ -916,6 +934,15 @@ func newABRunID() string {
 	return "ab-" + hex.EncodeToString(b[:])
 }
 
+func isPreservedESPEntry(name string) bool {
+	return strings.EqualFold(name, "asahi") || strings.EqualFold(name, "vendorfw")
+}
+
+func isPreservedESPPath(rel string) bool {
+	first, _, _ := strings.Cut(strings.TrimPrefix(path.Clean(rel), "/"), "/")
+	return isPreservedESPEntry(first)
+}
+
 func isPartUUIDMounted(partUUID string) (bool, string, error) {
 	link := "/dev/disk/by-partuuid/" + strings.ToLower(strings.TrimSpace(partUUID))
 	resolved, err := filepath.EvalSymlinks(link)
@@ -925,7 +952,15 @@ func isPartUUIDMounted(partUUID string) (bool, string, error) {
 		}
 		return false, "", err
 	}
-	b, err := os.ReadFile("/proc/self/mountinfo")
+	return isBlockDeviceInUse(link, resolved, "/proc/self/mountinfo", "/sys/class/block")
+}
+
+// isBlockDeviceInUse reports whether a block partition is directly mounted in
+// mountinfo OR held by a kernel block holder (e.g. LUKS dm-crypt, LVM, md)
+// under /sys/class/block/<dev>/holders. Checking holders prevents flashing
+// over a LUKS-opened Slot A root whose mountinfo source is /dev/mapper/root.
+func isBlockDeviceInUse(link, resolved, mountinfoPath, sysBlockDir string) (bool, string, error) {
+	b, err := os.ReadFile(mountinfoPath)
 	if err != nil {
 		return false, "", err
 	}
@@ -949,6 +984,16 @@ func isPartUUIDMounted(partUUID string) (bool, string, error) {
 		}
 		if srcResolved, err := filepath.EvalSymlinks(source); err == nil && srcResolved == resolved {
 			return true, mountPoint, nil
+		}
+	}
+	if sysBlockDir != "" {
+		holdersDir := filepath.Join(sysBlockDir, filepath.Base(resolved), "holders")
+		if ents, rerr := os.ReadDir(holdersDir); rerr == nil && len(ents) > 0 {
+			names := make([]string, 0, len(ents))
+			for _, e := range ents {
+				names = append(names, e.Name())
+			}
+			return true, "holder(" + strings.Join(names, ",") + ")", nil
 		}
 	}
 	return false, "", nil

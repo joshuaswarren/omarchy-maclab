@@ -372,4 +372,119 @@ func TestABFlasherSafetyRefusalsLeaveDiskUntouched(t *testing.T) {
 			t.Error("expected StubWarning when --force-stub bypassed check")
 		}
 	})
+
+	t.Run("Slot B index shifted to non-Linux volume refused", func(t *testing.T) {
+		env := newFakeABEnv(t, "26.6.2")
+		env.vols = []blessVolume{
+			{Index: "2", Name: "Omarchy", Default: true},
+			{Index: "3", Name: "Macintosh HD"},
+		}
+		_, err := env.flasher().Flash(context.Background(), "", api.ImageFlashArgs{
+			Source: api.ImageSource{LocalPath: env.zipPath, SHA256: env.zipSHA},
+		}, nil)
+		if err == nil || !strings.Contains(err.Error(), "does not look like a Linux/Omarchy volume") {
+			t.Fatalf("expected non-Linux Slot B volume refusal, got %v", err)
+		}
+	})
+
+	t.Run("FAT32 case-insensitive asahi and vendorfw protection in zip", func(t *testing.T) {
+		env := newFakeABEnv(t, "26.6.2")
+		zipPath, zipSHA := makeFakeImageZip(t, t.TempDir(), map[string][]byte{
+			"esp/EFI/BOOT/BOOTAA64.EFI":  []byte("efi-boot"),
+			"esp/limine.conf":            []byte("/+Omarchy\n  cmdline: root=UUID=4f4d5801-524f-4f54-8000-000000000001 rw\n"),
+			"esp/m1n1/boot.bin":          []byte("generic-boot-bin"),
+			"esp/m1n1/boot-ctxr.bin":     []byte("confined-stage2-bytes"),
+			"esp/aurora/stage1.macho":    []byte("stage1-macho-bytes"),
+			"esp/ASAHI/stub_info.json":   []byte(`{"vgid":"00000000-0000-0000-0000-000000000000"}`),
+			"esp/VendorFW/firmware.tar":  []byte("evil-overwrite"),
+			"boot.img":                   []byte("NEW-BOOT"),
+			"root.img":                   []byte("NEW-ROOT"),
+		})
+		if _, err := env.flasher().Flash(context.Background(), "", api.ImageFlashArgs{
+			Source: api.ImageSource{LocalPath: zipPath, SHA256: zipSHA},
+		}, nil); err != nil {
+			t.Fatalf("Flash: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(env.espDir, "ASAHI")); !os.IsNotExist(err) {
+			t.Error("uppercase ASAHI/ member must not be extracted onto ESP")
+		}
+		if _, err := os.Stat(filepath.Join(env.espDir, "VendorFW")); !os.IsNotExist(err) {
+			t.Error("mixed-case VendorFW/ member must not be extracted onto ESP")
+		}
+		if b, err := os.ReadFile(filepath.Join(env.espDir, "vendorfw/firmware.tar")); err != nil || string(b) != "vendorfw-bytes" {
+			t.Fatalf("vendorfw/firmware.tar altered: %v %q", err, string(b))
+		}
+	})
+
+	t.Run("local MetadataURL failure fails closed", func(t *testing.T) {
+		env := newFakeABEnv(t, "26.6.2")
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "boom", http.StatusInternalServerError)
+		}))
+		defer srv.Close()
+
+		fl := env.flasher()
+		fl.Cache = &ImageCache{Dir: t.TempDir(), Client: srv.Client()}
+		if _, err := fl.Flash(context.Background(), "", api.ImageFlashArgs{
+			Source: api.ImageSource{LocalPath: env.zipPath, SHA256: env.zipSHA, MetadataURL: srv.URL},
+		}, nil); err == nil || !strings.Contains(err.Error(), "installer_data.json") {
+			t.Fatalf("expected installer_data.json fetch error, got %v", err)
+		}
+	})
+
+	t.Run("local script path rewritten to sha256 in run.json", func(t *testing.T) {
+		env := newFakeABEnv(t, "26.6.2")
+		scriptPath := filepath.Join(t.TempDir(), "check.sh")
+		_ = os.WriteFile(scriptPath, []byte("#!/bin/sh\necho ok\n"), 0o755)
+		wantScriptSHA, _ := fileSHA256(scriptPath)
+
+		if _, err := env.flasher().Flash(context.Background(), "", api.ImageFlashArgs{
+			RunID:  "ab-local-script",
+			Source: api.ImageSource{LocalPath: env.zipPath, SHA256: env.zipSHA},
+			Tests: []api.TestSpec{{
+				Name:   "custom",
+				Script: scriptPath,
+			}},
+		}, nil); err != nil {
+			t.Fatalf("Flash: %v", err)
+		}
+		var spec ABRunSpec
+		b, err := os.ReadFile(filepath.Join(env.slotBRoot, "var/lib/maclab-ab/run.json"))
+		if err != nil || json.Unmarshal(b, &spec) != nil {
+			t.Fatalf("read run.json: %v", err)
+		}
+		if len(spec.Tests) != 1 || spec.Tests[0].Script != wantScriptSHA {
+			t.Fatalf("expected Script=%s in run.json, got %+v", wantScriptSHA, spec.Tests)
+		}
+		if _, err := os.Stat(filepath.Join(env.slotBRoot, "var/lib/maclab-ab/inputs", wantScriptSHA)); err != nil {
+			t.Fatalf("expected staged script in inputs/%s: %v", wantScriptSHA, err)
+		}
+	})
+}
+
+func TestABIsBlockDeviceInUseDetectsLUKSHolder(t *testing.T) {
+	dir := t.TempDir()
+	mountinfo := filepath.Join(dir, "mountinfo")
+	// Mountinfo only lists /dev/mapper/root, NOT the underlying LUKS partition /dev/nvme0n1p6.
+	_ = os.WriteFile(mountinfo, []byte("27 1 0:25 /@ / rw,relatime shared:1 - btrfs /dev/mapper/root rw\n"), 0o644)
+
+	sysBlock := filepath.Join(dir, "sys-block")
+	holdersDir := filepath.Join(sysBlock, "nvme0n1p6", "holders")
+	if err := os.MkdirAll(holdersDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Empty holders -> not in use.
+	inUse, _, err := isBlockDeviceInUse("/dev/disk/by-partuuid/aaa", "/dev/nvme0n1p6", mountinfo, sysBlock)
+	if err != nil || inUse {
+		t.Fatalf("empty holders: got inUse=%v err=%v, want false nil", inUse, err)
+	}
+
+	// Add dm-0 holder (LUKS cryptsetup open) -> must report in use!
+	if err := os.WriteFile(filepath.Join(holdersDir, "dm-0"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inUse, where, err := isBlockDeviceInUse("/dev/disk/by-partuuid/aaa", "/dev/nvme0n1p6", mountinfo, sysBlock)
+	if err != nil || !inUse || !strings.Contains(where, "dm-0") {
+		t.Fatalf("LUKS holder: got inUse=%v where=%q err=%v, want true holder(dm-0) nil", inUse, where, err)
+	}
 }

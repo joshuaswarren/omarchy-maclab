@@ -338,7 +338,7 @@ func RunABTests(ctx context.Context, specPath string) error {
 		res.Kernel = strings.TrimSpace(string(out))
 	}
 	res.Cmdline = readTrim("/proc/cmdline")
-	res.DTEspPartUUID = strings.TrimRight(readTrim("/proc/device-tree/chosen/asahi,efi-system-partition"), "\x00")
+	res.DTEspPartUUID = readDTEspPartUUID("/proc/device-tree/chosen")
 	res.EncryptPhase = parseEncryptStatePhase("/boot/omarchy/encrypt.state")
 	res.FirstBootDone = checkFirstBootDone()
 
@@ -425,6 +425,15 @@ func loadABRunSpec(path string) (*ABRunSpec, error) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return &spec, nil
+}
+
+func readDTEspPartUUID(chosenDir string) string {
+	for _, name := range []string{"aurora,efi-system-partition", "asahi,efi-system-partition"} {
+		if v := strings.TrimSpace(strings.TrimRight(readTrim(filepath.Join(chosenDir, name)), "\x00")); v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func parseEncryptStatePhase(path string) string {

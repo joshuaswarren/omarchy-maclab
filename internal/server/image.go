@@ -85,6 +85,9 @@ func (r *jobRun) imageRun(ctx context.Context) (string, string) {
 	im := j.Spec.Image
 	runID := "ab-" + j.ID
 	oldBoot := v.snapshot().BootID
+	// An A/B image job never stages a kernel or bootloader entry on Slot A,
+	// so runner.go's generic restore/cleanup is never applicable.
+	r.skipRestore = true
 
 	deadlineSec := im.RunDeadlineSec
 	if deadlineSec <= 0 {
@@ -107,7 +110,6 @@ func (r *jobRun) imageRun(ctx context.Context) (string, string) {
 	var flashRes api.ImageFlashResult
 	if err := v.call(ctx, api.CmdImageFlash, j.ID, flashArgs, imageFlashTimeout, &flashRes); err != nil {
 		if errors.Is(err, errStageUnchanged) {
-			r.skipRestore = true
 			return api.OutcomeInfra, "image flash refused: " + strings.TrimPrefix(err.Error(), api.CmdImageFlash+": ")
 		}
 		return api.OutcomeInfra, "image flash failed: " + err.Error()
@@ -141,19 +143,24 @@ func (r *jobRun) imageRun(ctx context.Context) (string, string) {
 					j.Result.Recovery = append(j.Result.Recovery, "oob hard reset ("+port+")")
 				})
 				if werr := v.waitFor(ctx, 2*r.boot+2*time.Minute, returnedToSlotA); werr != nil {
-					return api.OutcomeLostContact, fmt.Sprintf("Slot A did not return even after OOB hard reset (%s): %v", port, werr)
+					why := fmt.Sprintf("Slot A did not return even after OOB hard reset (%s): %v", port, werr)
+					v.setState(api.StateNeedsHands, why)
+					return api.OutcomeLostContact, why
 				}
 			} else {
 				r.ev("A/B image: OOB hard reset failed: %v", rerr)
-				return api.OutcomeLostContact, "Slot A did not return from Slot B and OOB hard reset failed: " + rerr.Error()
+				why := "Slot A did not return from Slot B and OOB hard reset failed: " + rerr.Error()
+				v.setState(api.StateNeedsHands, why)
+				return api.OutcomeLostContact, why
 			}
 		} else {
-			return api.OutcomeLostContact, fmt.Sprintf("Slot A did not return from Slot B within %s (no OOB reset available): %v", waitBudget, err)
+			why := fmt.Sprintf("Slot A did not return from Slot B within %s (no OOB reset available): %v", waitBudget, err)
+			v.setState(api.StateNeedsHands, why)
+			return api.OutcomeLostContact, why
 		}
 	}
 	roundTripSec := r.s.now().Sub(bootStart).Seconds()
 
-	r.skipRestore = true // Slot A is back on its persistent default boot; no staged kernel to restore.
 	r.state(api.JobCollecting)
 	r.ev("A/B image: back on Slot A; harvesting Slot B @log for run %s", runID)
 
