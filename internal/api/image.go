@@ -96,7 +96,26 @@ func (s ImageSource) Validate(allowLocal bool) error {
 	if s.MetadataSHA256 != "" && !reImageSHA256.MatchString(strings.ToLower(s.MetadataSHA256)) {
 		return fmt.Errorf("invalid metadata_sha256 %q", s.MetadataSHA256)
 	}
+	if s.CatalogURL != "" && !validImageHTTPURL(s.CatalogURL, allowLocal) {
+		return fmt.Errorf("catalog_url must use https:// (got %q)", s.CatalogURL)
+	}
+	if s.MetadataURL != "" && !validImageHTTPURL(s.MetadataURL, allowLocal) {
+		return fmt.Errorf("metadata_url must use https:// (got %q)", s.MetadataURL)
+	}
 	return nil
+}
+
+func validImageHTTPURL(u string, allowLoopbackHTTP bool) bool {
+	if strings.HasPrefix(u, "https://") {
+		return true
+	}
+	if allowLoopbackHTTP && (strings.HasPrefix(u, "http://127.0.0.1:") ||
+		strings.HasPrefix(u, "http://127.0.0.1/") ||
+		strings.HasPrefix(u, "http://[::1]:") ||
+		strings.HasPrefix(u, "http://localhost:")) {
+		return true
+	}
+	return false
 }
 
 // EffectiveLane returns the lane to write into omarchy/install.conf.

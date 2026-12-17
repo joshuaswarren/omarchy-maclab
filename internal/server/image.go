@@ -11,10 +11,14 @@ import (
 	"github.com/omacom/omarchy-maclab/internal/api"
 )
 
-const (
+var (
 	defaultImageRunDeadline = 900 * time.Second
-	imageFlashTimeout       = 30 * time.Minute
-	imageHarvestTimeout     = 5 * time.Minute
+	// imageFlashTimeout gives headroom above ImageCache's 30m HTTP timeout for
+	// streaming boot.img/root.img and staging the Slot B overlay.
+	imageFlashTimeout   = 45 * time.Minute
+	imageHarvestTimeout = 5 * time.Minute
+	imageWaitMargin     = 5 * time.Minute
+	imageOOBWaitMargin  = 2 * time.Minute
 )
 
 // validateImageJob enforces every admission and safety gate for an A/B OS
@@ -123,17 +127,47 @@ func (r *jobRun) imageRun(ctx context.Context) (string, string) {
 	r.ev("A/B image: flashed Slot B in %.1fs (sha256=%s, stage1=%s, slot_b=%s); rebooting into Slot B",
 		flashRes.FlashSeconds, short(flashRes.PayloadSHA256), flashRes.Stage1Mode, flashRes.SlotBIndex)
 
-	// Wait for Slot B to run offline and reboot back to Slot A (new BootID, not a lab entry).
+	// Wait for Slot B to run offline and reboot back to Slot A (new BootID, not
+	// a lab entry, and on KnownGood when recorded).
 	bootStart := r.s.now()
 	r.state(api.JobBooting)
-	waitBudget := time.Duration(deadlineSec)*time.Second + 2*r.boot + 5*time.Minute
+	waitBudget := time.Duration(deadlineSec)*time.Second + 2*r.boot + imageWaitMargin
 	returnedToSlotA := func() bool {
-		return v.aliveLocked() && v.d.BootID != oldBoot && v.d.Health.JobTag == ""
+		return v.aliveLocked() &&
+			v.d.BootID != "" &&
+			v.d.BootID != oldBoot &&
+			v.d.Health.JobTag == "" &&
+			(v.d.KnownGood == "" || v.d.Kernel == v.d.KnownGood)
 	}
 	usedOOBReset := false
 	if err := v.waitFor(ctx, waitBudget, returnedToSlotA); err != nil {
 		if ctx.Err() != nil {
-			return api.OutcomeCanceled, "canceled while waiting for Slot B to return to Slot A"
+			if r.s.stopping() {
+				return api.OutcomeCanceled, "canceled while waiting for Slot B to return to Slot A"
+			}
+			// Slot B is already running offline; wait for Slot A to return before
+			// releasing the Mac so the next job does not hit an absent device.
+			r.ev("A/B image: job canceled while Slot B is running; waiting for Slot A to return before releasing %s", v.snapshot().Name)
+			if werr := v.waitFor(r.s.ctx, waitBudget, returnedToSlotA); werr == nil {
+				return api.OutcomeCanceled, "canceled while Slot B ran; Slot A returned"
+			}
+			if r.s.stopping() {
+				return api.OutcomeCanceled, "canceled while waiting for Slot B to return to Slot A"
+			}
+			if v.noHardReset() == "" {
+				r.ev("A/B image: Slot A did not return after cancel; sending OOB hard reset")
+				if port, rerr := v.resetOOB(r.s.ctx); rerr == nil {
+					r.s.updateJob(j, func(j *api.Job) {
+						j.Result.Recovery = append(j.Result.Recovery, "oob hard reset ("+port+")")
+					})
+					if werr2 := v.waitFor(r.s.ctx, 2*r.boot+imageOOBWaitMargin, returnedToSlotA); werr2 == nil {
+						return api.OutcomeCanceled, "canceled while Slot B ran; Slot A returned after OOB hard reset"
+					}
+				}
+			}
+			why := "canceled while Slot B ran; Slot A did not return"
+			v.setState(api.StateNeedsHands, why)
+			return api.OutcomeCanceled, why
 		}
 		if v.noHardReset() == "" {
 			r.ev("A/B image: Slot A did not return within %s; sending OOB hard reset to return to Slot A", waitBudget)
@@ -142,7 +176,7 @@ func (r *jobRun) imageRun(ctx context.Context) (string, string) {
 				r.s.updateJob(j, func(j *api.Job) {
 					j.Result.Recovery = append(j.Result.Recovery, "oob hard reset ("+port+")")
 				})
-				if werr := v.waitFor(ctx, 2*r.boot+2*time.Minute, returnedToSlotA); werr != nil {
+				if werr := v.waitFor(ctx, 2*r.boot+imageOOBWaitMargin, returnedToSlotA); werr != nil {
 					why := fmt.Sprintf("Slot A did not return even after OOB hard reset (%s): %v", port, werr)
 					v.setState(api.StateNeedsHands, why)
 					return api.OutcomeLostContact, why

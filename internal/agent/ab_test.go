@@ -230,6 +230,21 @@ func TestABConfigValidationAndChipPredicate(t *testing.T) {
 	if err := sameIdx.Validate(); err == nil {
 		t.Fatal("expected identical Slot A and Slot B index to fail")
 	}
+
+	if err := validateSlotBPartType("Root", valid.RootPartUUID, gptTypeLinux, gptTypeLinux); err != nil {
+		t.Fatalf("valid Linux parttype failed: %v", err)
+	}
+	if err := validateSlotBPartType("Root", valid.RootPartUUID, "7c3457ef-0000-11aa-aa11-00306543ecac", gptTypeLinux); err == nil {
+		t.Fatal("expected APFS parttype for Root to fail")
+	}
+	slotA, slotB, nameA, nameB, err := selectABVolumes([]blessVolume{
+		{Index: "1", Name: "Macintosh HD"},
+		{Index: "2", Name: "Omarchy", Default: true},
+		{Index: "3", Name: "Omarchy 2"},
+	}, "", "")
+	if err != nil || slotA != "2" || slotB != "3" || nameA != "Omarchy" || nameB != "Omarchy 2" {
+		t.Fatalf("selectABVolumes = (%q, %q, %q, %q, %v)", slotA, slotB, nameA, nameB, err)
+	}
 }
 
 func TestVerifyCatalogEnvelopeAndResumableCache(t *testing.T) {
@@ -331,6 +346,16 @@ func TestVerifyCatalogEnvelopeAndResumableCache(t *testing.T) {
 	badBytes, _ := json.Marshal(badEnv)
 	if _, err := VerifyCatalogEnvelope(badBytes, pub); err == nil {
 		t.Fatal("expected VerifyCatalogEnvelope to reject bad signature")
+	}
+
+	// DownloadResumable enforces MaxZipBytes cap and cleans up .part.
+	capped := &ImageCache{
+		Dir:         t.TempDir(),
+		MaxZipBytes: 128,
+		Client:      srv.Client(),
+	}
+	if _, err := capped.DownloadResumable(context.Background(), srv.URL+"/payload.zip", payloadSHA); err == nil || !strings.Contains(err.Error(), "byte limit") {
+		t.Fatalf("expected MaxZipBytes refusal, got %v", err)
 	}
 }
 

@@ -165,4 +165,56 @@ func TestABHarvesterScenarios(t *testing.T) {
 			t.Fatal("expected mounted refusal")
 		}
 	})
+
+	t.Run("symlinked maclab-ab parent directory is refused", func(t *testing.T) {
+		outside := t.TempDir()
+		_ = os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("nope"), 0o600)
+		logRoot := t.TempDir()
+		if err := os.Symlink(outside, filepath.Join(logRoot, "maclab-ab")); err != nil {
+			t.Fatal(err)
+		}
+		outDir := filepath.Join(t.TempDir(), "harvested")
+		h := setupHarvester(t, logRoot, "", false)
+		got, err := h.Harvest(context.Background(), "ab-expected", outDir)
+		if err != nil {
+			t.Fatalf("Harvest: %v", err)
+		}
+		if got.ReachedSlotB || !strings.Contains(got.Error, "not a real directory") {
+			t.Fatalf("expected symlinked maclab-ab refusal, got %+v", got)
+		}
+		if _, err := os.Lstat(filepath.Join(outDir, "secret.txt")); !os.IsNotExist(err) {
+			t.Error("files inside symlinked maclab-ab must not be copied")
+		}
+	})
+
+	t.Run("harvest enforces file, total, first-boot, and journal size caps", func(t *testing.T) {
+		logRoot := t.TempDir()
+		_ = os.MkdirAll(filepath.Join(logRoot, "maclab-ab"), 0o755)
+		_ = os.MkdirAll(filepath.Join(logRoot, "journal/abc123"), 0o755)
+		want, _ := json.Marshal(api.ImageHarvestResult{RunID: "ab-expected", ReachedSlotB: true, FirstBootDone: true})
+		_ = os.WriteFile(filepath.Join(logRoot, "maclab-ab/result.json"), want, 0o644)
+		_ = os.WriteFile(filepath.Join(logRoot, "maclab-ab/huge.log"), []byte(strings.Repeat("A", 4096)), 0o644)
+		_ = os.WriteFile(filepath.Join(logRoot, "maclab-ab/extra.log"), []byte(strings.Repeat("B", 4096)), 0o644)
+		_ = os.WriteFile(filepath.Join(logRoot, "omarchy-mac-first-boot.log"), []byte(strings.Repeat("F", 4096)), 0o644)
+
+		outDir := filepath.Join(t.TempDir(), "harvested")
+		h := setupHarvester(t, logRoot, strings.Repeat("J", 4096), false)
+		h.MaxFileBytes = 256
+		h.MaxTotalBytes = 400
+		h.MaxJournalBytes = 128
+		h.MaxFiles = 10
+
+		if _, err := h.Harvest(context.Background(), "ab-expected", outDir); err != nil {
+			t.Fatalf("Harvest: %v", err)
+		}
+		if st, err := os.Stat(filepath.Join(outDir, "huge.log")); err != nil || st.Size() > 256 {
+			t.Errorf("huge.log size = %v err=%v, want <= 256", st, err)
+		}
+		if st, err := os.Stat(filepath.Join(outDir, "omarchy-mac-first-boot.log")); err != nil || st.Size() > 256 {
+			t.Errorf("first-boot log size = %v err=%v, want <= 256", st, err)
+		}
+		if b, err := os.ReadFile(filepath.Join(outDir, "slotb-journal.txt")); err != nil || !strings.Contains(string(b), "truncated") || len(b) > 256 {
+			t.Errorf("slotb-journal.txt not capped/truncated: len=%d err=%v", len(b), err)
+		}
+	})
 }

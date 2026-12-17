@@ -39,6 +39,8 @@ type ABConfig struct {
 	Version           int    `json:"version"`
 	SlotAIndex        string `json:"slot_a_index"`
 	SlotBIndex        string `json:"slot_b_index"`
+	SlotAName         string `json:"slot_a_name,omitempty"`
+	SlotBName         string `json:"slot_b_name,omitempty"`
 	StubVGID          string `json:"stub_vgid"`
 	DeviceClass       string `json:"device_class"`
 	ChipID            uint32 `json:"chip_id,omitempty"`
@@ -58,6 +60,8 @@ func (c *ABConfig) Normalize() {
 	}
 	c.SlotAIndex = strings.TrimSpace(c.SlotAIndex)
 	c.SlotBIndex = strings.TrimSpace(c.SlotBIndex)
+	c.SlotAName = strings.TrimSpace(c.SlotAName)
+	c.SlotBName = strings.TrimSpace(c.SlotBName)
 	c.StubVGID = strings.ToUpper(strings.TrimSpace(c.StubVGID))
 	c.DeviceClass = strings.ToLower(strings.TrimSpace(c.DeviceClass))
 	c.Stage1Mode = strings.ToLower(strings.TrimSpace(c.Stage1Mode))
@@ -281,6 +285,7 @@ type ABSetupOptions struct {
 	SlotBIndex   string
 	Stage1Mode   string
 	Bless        string
+	RootDir      string // "/" except in unit tests
 	Log          func(string, ...any)
 }
 
@@ -352,16 +357,24 @@ func SetupAB(ctx context.Context, o ABSetupOptions) (*ABConfig, error) {
 		return nil, fmt.Errorf("asahi-bless --list-volumes: %w", err)
 	}
 	vols := parseVolumes(string(out))
-	slotAIdx, slotBIdx, err := selectABVolumes(vols, o.SlotAIndex, o.SlotBIndex)
+	slotAIdx, slotBIdx, slotAName, slotBName, err := selectABVolumes(vols, o.SlotAIndex, o.SlotBIndex)
 	if err != nil {
 		return nil, err
 	}
-	say("asahi-bless: Slot A default index=%s, Slot B index=%s", slotAIdx, slotBIdx)
+	say("asahi-bless: Slot A default index=%s (%q), Slot B index=%s (%q)", slotAIdx, slotAName, slotBIdx, slotBName)
 
-	// 2. Inspect block devices and Slot A mounts.
+	// 2. Inspect block devices, verify Slot A is isolated from stock Omarchy UUIDs,
+	//    and locate Slot A mounts.
 	devs, err := listBlockPartitions(ctx)
 	if err != nil {
 		return nil, err
+	}
+	rootDir := o.RootDir
+	if rootDir == "" {
+		rootDir = "/"
+	}
+	if iso := inspectSlotAFromParts(rootDir, devs); !iso.Isolated() {
+		return nil, fmt.Errorf("Slot A is not isolated from stock Omarchy UUIDs (%s); run `sudo lab-agent ab-prep --apply` first", strings.Join(iso.Problems, "; "))
 	}
 	slotAESP, slotABoot, slotARoot := detectSlotAPartUUIDs(devs)
 	slotAStub, _ := ReadStubInfo("/boot/efi")
@@ -388,18 +401,26 @@ func SetupAB(ctx context.Context, o ABSetupOptions) (*ABConfig, error) {
 		slotBStub = dStub
 	}
 
-	// Verify all three Slot B partitions exist and are NOT mounted.
-	for label, pu := range map[string]string{
-		"ESP":  espUUID,
-		"Boot": bootUUID,
-		"Root": rootUUID,
+	// Verify all three Slot B partitions exist, have expected GPT partition
+	// types (never APFS or recovery), and are NOT mounted.
+	for _, want := range []struct {
+		label    string
+		partUUID string
+		partType string
+	}{
+		{"ESP", espUUID, gptTypeEFI},
+		{"Boot", bootUUID, gptTypeLinux},
+		{"Root", rootUUID, gptTypeLinux},
 	} {
-		dev, ok := findPartitionByPartUUID(devs, pu)
+		dev, ok := findPartitionByPartUUID(devs, want.partUUID)
 		if !ok {
-			return nil, fmt.Errorf("Slot B %s PARTUUID %s not found in lsblk", label, pu)
+			return nil, fmt.Errorf("Slot B %s PARTUUID %s not found in lsblk", want.label, want.partUUID)
+		}
+		if err := validateSlotBPartType(want.label, want.partUUID, dev.PartType, want.partType); err != nil {
+			return nil, err
 		}
 		if partitionHasMount(dev) {
-			return nil, fmt.Errorf("Slot B %s (%s, PARTUUID %s) is currently mounted; refuse to bind a mounted partition", label, dev.Path, pu)
+			return nil, fmt.Errorf("Slot B %s (%s, PARTUUID %s) is currently mounted; refuse to bind a mounted partition", want.label, dev.Path, want.partUUID)
 		}
 	}
 
@@ -430,6 +451,8 @@ func SetupAB(ctx context.Context, o ABSetupOptions) (*ABConfig, error) {
 		Version:           1,
 		SlotAIndex:        slotAIdx,
 		SlotBIndex:        slotBIdx,
+		SlotAName:         slotAName,
+		SlotBName:         slotBName,
 		StubVGID:          slotBStub.VGID,
 		DeviceClass:       slotBStub.ManifestInfo.DeviceClass,
 		ChipID:            chipID,
@@ -452,9 +475,17 @@ func SetupAB(ctx context.Context, o ABSetupOptions) (*ABConfig, error) {
 	return cfg, nil
 }
 
+func validateSlotBPartType(label, partUUID, gotType, wantType string) error {
+	got := strings.ToLower(strings.TrimSpace(gotType))
+	if !strings.EqualFold(got, wantType) {
+		return fmt.Errorf("Slot B %s (PARTUUID %s) has GPT parttype %q, want %s (refusing non-Linux/non-EFI partition)", label, partUUID, got, wantType)
+	}
+	return nil
+}
+
 // selectABVolumes validates Slot A (must be the starred persistent Linux default)
 // and selects Slot B (non-default Linux volume).
-func selectABVolumes(vs []blessVolume, wantA, wantB string) (slotA, slotB string, err error) {
+func selectABVolumes(vs []blessVolume, wantA, wantB string) (slotA, slotB, slotAName, slotBName string, err error) {
 	var def *blessVolume
 	var otherLinux []blessVolume
 	byIdx := map[string]blessVolume{}
@@ -468,34 +499,34 @@ func selectABVolumes(vs []blessVolume, wantA, wantB string) (slotA, slotB string
 		}
 	}
 	if def == nil || !linuxVolume(def.Name) {
-		return "", "", fmt.Errorf("persistent default boot volume is not Linux (%+v): Slot A must be starred default", vs)
+		return "", "", "", "", fmt.Errorf("persistent default boot volume is not Linux (%+v): Slot A must be starred default", vs)
 	}
 	if wantA != "" && wantA != def.Index {
-		return "", "", fmt.Errorf("requested Slot A index %s is not the persistent default (default is %s: %q)", wantA, def.Index, def.Name)
+		return "", "", "", "", fmt.Errorf("requested Slot A index %s is not the persistent default (default is %s: %q)", wantA, def.Index, def.Name)
 	}
-	slotA = def.Index
+	slotA, slotAName = def.Index, def.Name
 
 	if wantB != "" {
 		v, ok := byIdx[wantB]
 		if !ok {
-			return "", "", fmt.Errorf("requested Slot B index %s not found in asahi-bless --list-volumes (%+v)", wantB, vs)
+			return "", "", "", "", fmt.Errorf("requested Slot B index %s not found in asahi-bless --list-volumes (%+v)", wantB, vs)
 		}
 		if v.Default {
-			return "", "", fmt.Errorf("requested Slot B index %s is the persistent default volume; refusing", wantB)
+			return "", "", "", "", fmt.Errorf("requested Slot B index %s is the persistent default volume; refusing", wantB)
 		}
 		if !linuxVolume(v.Name) {
-			return "", "", fmt.Errorf("requested Slot B index %s (%q) does not look like a Linux/Omarchy volume", wantB, v.Name)
+			return "", "", "", "", fmt.Errorf("requested Slot B index %s (%q) does not look like a Linux/Omarchy volume", wantB, v.Name)
 		}
-		return slotA, v.Index, nil
+		return slotA, v.Index, slotAName, v.Name, nil
 	}
 
 	switch len(otherLinux) {
 	case 0:
-		return "", "", fmt.Errorf("no second Linux/Omarchy volume found in asahi-bless --list-volumes (%+v)", vs)
+		return "", "", "", "", fmt.Errorf("no second Linux/Omarchy volume found in asahi-bless --list-volumes (%+v)", vs)
 	case 1:
-		return slotA, otherLinux[0].Index, nil
+		return slotA, otherLinux[0].Index, slotAName, otherLinux[0].Name, nil
 	default:
-		return "", "", fmt.Errorf("multiple candidate Slot B Linux volumes (%+v): pass --slot-b-index", otherLinux)
+		return "", "", "", "", fmt.Errorf("multiple candidate Slot B Linux volumes (%+v): pass --slot-b-index", otherLinux)
 	}
 }
 

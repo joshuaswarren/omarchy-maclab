@@ -13,11 +13,21 @@ import (
 // SimImageBehavior configures how Sim handles CmdImageFlash and CmdImageHarvest
 // in server end-to-end tests.
 type SimImageBehavior struct {
-	FlashErr   error
-	Unchanged  bool
-	Harvest    *api.ImageHarvestResult
-	HarvestErr error
-	Files      map[string][]byte // relative paths written into outDir during HarvestImage
+	FlashErr        error
+	Unchanged       bool
+	FlashGate       chan struct{} // if non-nil, FlashImage blocks until closed or ctx canceled
+	FlashStarted    chan struct{} // if non-nil, closed when FlashImage enters
+	ArmErr          error
+	CancelErr       error
+	ArmCalls        int
+	CancelCalls     int
+	SlotBNext       bool          // true while Slot B one-shot is armed
+	SlotBHang       bool          // when true, booting Slot B hangs until PowerCycle()
+	SlotBEntered    chan struct{} // if non-nil, closed once Slot B starts booting
+	SlotBReturnGate chan struct{} // if non-nil, Slot B stays offline until closed or PowerCycle()
+	Harvest         *api.ImageHarvestResult
+	HarvestErr      error
+	Files           map[string][]byte // relative paths written into outDir during HarvestImage
 }
 
 // SetImageBehavior installs a simulated A/B image behavior on Sim.
@@ -27,11 +37,95 @@ func (s *Sim) SetImageBehavior(b *SimImageBehavior) {
 	s.imageBehavior = b
 }
 
+// ImageArmStats returns how many times ArmImageNext and CancelImageNext ran.
+func (s *Sim) ImageArmStats() (arms, cancels int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.imageBehavior == nil {
+		return 0, 0
+	}
+	return s.imageBehavior.ArmCalls, s.imageBehavior.CancelCalls
+}
+
+// ArmImageNext simulates arming `asahi-bless --next` for Slot B.
+func (s *Sim) ArmImageNext(ctx context.Context, slotBIndex string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.imageBehavior != nil {
+		s.imageBehavior.ArmCalls++
+		if s.imageBehavior.ArmErr != nil {
+			return s.imageBehavior.ArmErr
+		}
+		s.imageBehavior.SlotBNext = true
+	}
+	return nil
+}
+
+// CancelImageNext simulates re-blessing Slot A to cancel a Slot B one-shot.
+func (s *Sim) CancelImageNext(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.imageBehavior != nil {
+		s.imageBehavior.CancelCalls++
+		s.imageBehavior.SlotBNext = false
+		if s.imageBehavior.CancelErr != nil {
+			return s.imageBehavior.CancelErr
+		}
+	}
+	return nil
+}
+
+// slotBBoot simulates an offline Slot B boot when SlotBNext is armed. It clears
+// SlotBNext (one-shot), optionally blocks on SlotBReturnGate, or hangs until
+// PowerCycle() (returning true so bootLocked stops booting Slot A for this gen).
+func (s *Sim) slotBBoot(gen int) bool {
+	s.mu.Lock()
+	b := s.imageBehavior
+	if b == nil || !b.SlotBNext || gen != s.gen {
+		s.mu.Unlock()
+		return false
+	}
+	b.SlotBNext = false // one-shot cleared by iBoot before booting Slot B
+	hang := b.SlotBHang
+	entered := b.SlotBEntered
+	gate := b.SlotBReturnGate
+	s.mu.Unlock()
+
+	if entered != nil {
+		select {
+		case <-entered:
+		default:
+			close(entered)
+		}
+	}
+	if hang {
+		return true
+	}
+	if gate != nil {
+		<-gate
+	}
+	return false
+}
+
 // FlashImage simulates flashing Slot B on Sim.
 func (s *Sim) FlashImage(ctx context.Context, job string, a api.ImageFlashArgs, fetch Fetcher) (*api.ImageFlashResult, error) {
 	s.mu.Lock()
 	b := s.imageBehavior
 	s.mu.Unlock()
+	if b != nil && b.FlashStarted != nil {
+		select {
+		case <-b.FlashStarted:
+		default:
+			close(b.FlashStarted)
+		}
+	}
+	if b != nil && b.FlashGate != nil {
+		select {
+		case <-b.FlashGate:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	if b != nil && b.FlashErr != nil {
 		if b.Unchanged {
 			return nil, stageUnchanged(b.FlashErr)

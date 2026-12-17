@@ -74,21 +74,30 @@ type ABFlasher struct {
 	SelfBinary   string // lab-agent binary to inject into Slot B; defaults to os.Executable()
 	WiFiDir      string // defaults to /etc/NetworkManager/system-connections
 	BenchCache   string // defaults to benchCache (/var/cache/lab-bench)
-	Bless        string // defaults to asahi-bless
-	AllowLocal   bool   // true for CLI `lab-agent ab-flash`, false for labd commands
-	Now          func() time.Time
-	Log          func(string, ...any)
+	Bless         string // defaults to asahi-bless
+	AllowLocal    bool   // true for CLI `lab-agent ab-flash`, false for labd commands
+	SkipBlessNext bool   // true when daemon arms asahi-bless --next in afterAck.check
+	Now           func() time.Time
+	Log           func(string, ...any)
 
 	// Injectable system hooks (nil uses real Linux implementations).
-	PartDev       func(partUUID string) string
-	CheckMounted  func(partUUID string) (bool, string, error)
-	ListVolumes   func(ctx context.Context) ([]blessVolume, error)
-	BlessNext     func(ctx context.Context, index string) error
-	Mount         func(ctx context.Context, opts, dev, target string) error
-	Unmount       func(ctx context.Context, target string) error
-	BtrfsResize   func(ctx context.Context, mnt string) error
-	Sync          func(ctx context.Context) error
-	Reboot        func(ctx context.Context) error
+	PartDev             func(partUUID string) string
+	CheckMounted        func(partUUID string) (bool, string, error)
+	CheckSlotAIsolation func(ctx context.Context) (*ABPrepStatus, error)
+	InspectPart         func(ctx context.Context, partUUID string) (abPartInfo, error)
+	ListVolumes         func(ctx context.Context) ([]blessVolume, error)
+	BlessNext           func(ctx context.Context, index string) error
+	Mount               func(ctx context.Context, opts, dev, target string) error
+	Unmount             func(ctx context.Context, target string) error
+	BtrfsResize         func(ctx context.Context, mnt string) error
+	Sync                func(ctx context.Context) error
+	Reboot              func(ctx context.Context) error
+}
+
+type abPartInfo struct {
+	PartType string
+	FSType   string
+	Size     int64
 }
 
 func (f *ABFlasher) now() time.Time {
@@ -130,6 +139,32 @@ func (f *ABFlasher) checkMounted(partUUID string) (bool, string, error) {
 		return f.CheckMounted(partUUID)
 	}
 	return isPartUUIDMounted(partUUID)
+}
+
+func (f *ABFlasher) checkSlotAIsolation(ctx context.Context) (*ABPrepStatus, error) {
+	if f.CheckSlotAIsolation != nil {
+		return f.CheckSlotAIsolation(ctx)
+	}
+	return InspectSlotAIsolation(ctx, "/")
+}
+
+func (f *ABFlasher) inspectPart(ctx context.Context, partUUID string) (abPartInfo, error) {
+	if f.InspectPart != nil {
+		return f.InspectPart(ctx, partUUID)
+	}
+	devs, err := listBlockPartitions(ctx)
+	if err != nil {
+		return abPartInfo{}, err
+	}
+	dev, ok := findPartitionByPartUUID(devs, partUUID)
+	if !ok {
+		return abPartInfo{}, fmt.Errorf("partition PARTUUID %s not found in lsblk", partUUID)
+	}
+	return abPartInfo{
+		PartType: dev.PartType,
+		FSType:   dev.FSType,
+		Size:     dev.Size,
+	}, nil
 }
 
 func (f *ABFlasher) listVolumes(ctx context.Context) ([]blessVolume, error) {
@@ -220,28 +255,56 @@ func (f *ABFlasher) Flash(ctx context.Context, jobID string, a api.ImageFlashArg
 		return nil, stageUnchanged(fmt.Errorf("load %s (run `sudo lab-agent ab-setup` first): %w", f.configPath(), err))
 	}
 
+	// 1b. Verify Slot A is isolated from the stock image's fixed filesystem UUIDs
+	//     so Slot B's root=UUID / /boot / ESP can never collide with Slot A.
+	iso, err := f.checkSlotAIsolation(ctx)
+	if err != nil {
+		return nil, stageUnchanged(fmt.Errorf("check Slot A UUID isolation: %w", err))
+	}
+	if iso == nil || !iso.Isolated() {
+		var problems []string
+		if iso != nil {
+			problems = iso.Problems
+		}
+		return nil, stageUnchanged(fmt.Errorf("refusing to flash: Slot A is not isolated from stock Omarchy UUIDs (%s); run `sudo lab-agent ab-prep --apply` first", strings.Join(problems, "; ")))
+	}
+
 	// 2. Verify Slot A is still the persistent default Linux volume in asahi-bless and Slot B exists.
 	vols, err := f.listVolumes(ctx)
 	if err != nil {
 		return nil, stageUnchanged(err)
 	}
-	if err := verifyBlessVolumesForAB(vols, cfg.SlotAIndex, cfg.SlotBIndex); err != nil {
+	if err := verifyBlessVolumesForAB(vols, cfg.SlotAIndex, cfg.SlotBIndex, cfg.SlotAName, cfg.SlotBName); err != nil {
 		return nil, stageUnchanged(err)
 	}
 
-	// 3. Verify NONE of Slot B's partitions are mounted.
-	for label, pu := range map[string]string{
-		"ESP":  cfg.ESPPartUUID,
-		"Boot": cfg.BootPartUUID,
-		"Root": cfg.RootPartUUID,
+	// 3. Verify NONE of Slot B's partitions are mounted or held, and verify their
+	//    GPT partition types (EFI for ESP, Linux filesystem for Boot/Root).
+	partInfo := map[string]abPartInfo{}
+	for _, want := range []struct {
+		label    string
+		partUUID string
+		partType string
+	}{
+		{"ESP", cfg.ESPPartUUID, gptTypeEFI},
+		{"Boot", cfg.BootPartUUID, gptTypeLinux},
+		{"Root", cfg.RootPartUUID, gptTypeLinux},
 	} {
-		mounted, mp, merr := f.checkMounted(pu)
+		mounted, mp, merr := f.checkMounted(want.partUUID)
 		if merr != nil {
-			return nil, stageUnchanged(fmt.Errorf("check mount state for Slot B %s (%s): %w", label, pu, merr))
+			return nil, stageUnchanged(fmt.Errorf("check mount state for Slot B %s (%s): %w", want.label, want.partUUID, merr))
 		}
 		if mounted {
-			return nil, stageUnchanged(fmt.Errorf("refusing to flash: Slot B %s (PARTUUID %s) is currently mounted at %s", label, pu, mp))
+			return nil, stageUnchanged(fmt.Errorf("refusing to flash: Slot B %s (PARTUUID %s) is currently mounted at %s", want.label, want.partUUID, mp))
 		}
+		pi, perr := f.inspectPart(ctx, want.partUUID)
+		if perr != nil {
+			return nil, stageUnchanged(fmt.Errorf("inspect Slot B %s (%s): %w", want.label, want.partUUID, perr))
+		}
+		if err := validateSlotBPartType(want.label, want.partUUID, pi.PartType, want.partType); err != nil {
+			return nil, stageUnchanged(err)
+		}
+		partInfo[want.label] = pi
 	}
 
 	// 4. Inspect Slot B ESP read-only: verify stub VGID matches ab.json and
@@ -283,6 +346,23 @@ func (f *ABFlasher) Flash(ctx context.Context, jobID string, a api.ImageFlashArg
 	espLayout, err := ComputeESPLayout(cfg.DeviceClass, cfg.ChipID, cfg.Stage1Mode, espMembers, espSizes)
 	if err != nil {
 		return nil, stageUnchanged(fmt.Errorf("compute ESP layout: %w", err))
+	}
+
+	// Verify uncompressed boot.img and root.img fit inside Slot B's Boot and Root partitions.
+	for _, check := range []struct {
+		member string
+		label  string
+	}{
+		{"boot.img", "Boot"},
+		{"root.img", "Root"},
+	} {
+		zf := zipIndex[check.member]
+		if zf.UncompressedSize64 == 0 {
+			return nil, stageUnchanged(fmt.Errorf("%s in image zip is empty", check.member))
+		}
+		if pi := partInfo[check.label]; pi.Size <= 0 || uint64(pi.Size) < zf.UncompressedSize64 {
+			return nil, stageUnchanged(fmt.Errorf("Slot B %s partition (%d bytes) is smaller than %s (%d bytes)", check.label, pi.Size, check.member, zf.UncompressedSize64))
+		}
 	}
 
 	// Validate test specs before writing anything to Slot B.
@@ -356,10 +436,13 @@ func (f *ABFlasher) Flash(ctx context.Context, jobID string, a api.ImageFlashArg
 		return nil, fmt.Errorf("save active A/B state: %w", err)
 	}
 
-	// 12. Arm one-shot boot to Slot B via asahi-bless --next.
-	f.logf("arming one-shot boot to Slot B (index %s)...", cfg.SlotBIndex)
-	if err := f.blessNext(ctx, cfg.SlotBIndex); err != nil {
-		return nil, err
+	// 12. Arm one-shot boot to Slot B via asahi-bless --next (skipped in daemon
+	//     mode where Agent.imageFlash arms in afterAck.check and cancels on drop).
+	if !f.SkipBlessNext {
+		f.logf("arming one-shot boot to Slot B (index %s)...", cfg.SlotBIndex)
+		if err := f.blessNext(ctx, cfg.SlotBIndex); err != nil {
+			return nil, err
+		}
 	}
 	_ = f.syncFS(ctx)
 
@@ -377,7 +460,7 @@ func (f *ABFlasher) Flash(ctx context.Context, jobID string, a api.ImageFlashArg
 	}, nil
 }
 
-func verifyBlessVolumesForAB(vs []blessVolume, slotAIdx, slotBIdx string) error {
+func verifyBlessVolumesForAB(vs []blessVolume, slotAIdx, slotBIdx, slotAName, slotBName string) error {
 	var foundA, foundB *blessVolume
 	for i := range vs {
 		if vs[i].Index == slotAIdx {
@@ -396,6 +479,9 @@ func verifyBlessVolumesForAB(vs []blessVolume, slotAIdx, slotBIdx string) error 
 	if !linuxVolume(foundA.Name) {
 		return fmt.Errorf("refusing to flash: Slot A (index %s, %q) does not look like a Linux/Omarchy volume", slotAIdx, foundA.Name)
 	}
+	if slotAName != "" && foundA.Name != slotAName {
+		return fmt.Errorf("refusing to flash: Slot A index %s is now %q, ab.json pins %q (asahi-bless indices may have shifted)", slotAIdx, foundA.Name, slotAName)
+	}
 	if foundB == nil {
 		return fmt.Errorf("Slot B index %s not found in asahi-bless --list-volumes (%+v)", slotBIdx, vs)
 	}
@@ -405,7 +491,51 @@ func verifyBlessVolumesForAB(vs []blessVolume, slotAIdx, slotBIdx string) error 
 	if !linuxVolume(foundB.Name) {
 		return fmt.Errorf("refusing to flash: Slot B (index %s, %q) does not look like a Linux/Omarchy volume (asahi-bless indices may have shifted)", slotBIdx, foundB.Name)
 	}
+	if slotBName != "" && foundB.Name != slotBName {
+		return fmt.Errorf("refusing to flash: Slot B index %s is now %q, ab.json pins %q (asahi-bless indices may have shifted)", slotBIdx, foundB.Name, slotBName)
+	}
 	return nil
+}
+
+// ArmSlotBNext re-verifies asahi-bless volumes against ab.json and sets the
+// one-shot next boot to Slot B.
+func (f *ABFlasher) ArmSlotBNext(ctx context.Context, slotBIndex string) error {
+	cfg, err := LoadABConfig(f.configPath())
+	if err != nil {
+		return err
+	}
+	if slotBIndex != "" && slotBIndex != cfg.SlotBIndex {
+		return fmt.Errorf("Slot B index %q does not match ab.json (%q)", slotBIndex, cfg.SlotBIndex)
+	}
+	vols, err := f.listVolumes(ctx)
+	if err != nil {
+		return err
+	}
+	if err := verifyBlessVolumesForAB(vols, cfg.SlotAIndex, cfg.SlotBIndex, cfg.SlotAName, cfg.SlotBName); err != nil {
+		return err
+	}
+	return f.blessNext(ctx, cfg.SlotBIndex)
+}
+
+// CancelSlotBNext clears any pending Slot B one-shot boot by re-blessing the
+// persistent default Slot A volume as next boot.
+func (f *ABFlasher) CancelSlotBNext(ctx context.Context) error {
+	vols, err := f.listVolumes(ctx)
+	if err == nil {
+		for _, v := range vols {
+			if v.Default && linuxVolume(v.Name) {
+				return f.blessNext(ctx, v.Index)
+			}
+		}
+	}
+	cfg, cerr := LoadABConfig(f.configPath())
+	if cerr != nil {
+		if err != nil {
+			return err
+		}
+		return cerr
+	}
+	return f.blessNext(ctx, cfg.SlotAIndex)
 }
 
 func (f *ABFlasher) inspectSlotBESP(ctx context.Context, cfg *ABConfig) (*StubInfo, error) {
@@ -569,7 +699,13 @@ func streamZipMemberToDevice(zf *zip.File, devPath string) error {
 	}
 	defer rc.Close()
 
-	dst, err := os.OpenFile(devPath, os.O_WRONLY, 0)
+	flags := os.O_WRONLY
+	if st, serr := os.Stat(devPath); serr == nil && st.Mode()&os.ModeDevice != 0 {
+		// O_EXCL on a Linux block device fails with EBUSY if the partition is
+		// mounted or held by dm-crypt/LVM.
+		flags |= os.O_EXCL
+	}
+	dst, err := os.OpenFile(devPath, flags, 0)
 	if err != nil {
 		return err
 	}
@@ -935,7 +1071,8 @@ func newABRunID() string {
 }
 
 func isPreservedESPEntry(name string) bool {
-	return strings.EqualFold(name, "asahi") || strings.EqualFold(name, "vendorfw")
+	trimmed := strings.TrimRight(name, ". ")
+	return strings.EqualFold(trimmed, "asahi") || strings.EqualFold(trimmed, "vendorfw")
 }
 
 func isPreservedESPPath(rel string) bool {

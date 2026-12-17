@@ -56,21 +56,23 @@ func makeFakeImageZip(t *testing.T, dir string, members map[string][]byte) (stri
 }
 
 type fakeABEnv struct {
-	rootDir   string
-	cfgPath   string
-	workDir   string
-	espDir    string
-	bootFile  string
-	rootFile  string
-	slotBRoot string
-	wifiDir   string
-	selfBin   string
-	zipPath   string
-	zipSHA    string
-	blessedTo string
-	cfg       ABConfig
-	vols      []blessVolume
-	mounted   map[string]string
+	rootDir       string
+	cfgPath       string
+	workDir       string
+	espDir        string
+	bootFile      string
+	rootFile      string
+	slotBRoot     string
+	wifiDir       string
+	selfBin       string
+	zipPath       string
+	zipSHA        string
+	blessedTo     string
+	cfg           ABConfig
+	vols          []blessVolume
+	mounted       map[string]string
+	slotAIsolated *ABPrepStatus
+	partInfo      map[string]abPartInfo
 }
 
 func newFakeABEnv(t *testing.T, stubVersion string) *fakeABEnv {
@@ -99,6 +101,23 @@ func newFakeABEnv(t *testing.T, stubVersion string) *fakeABEnv {
 		ESPPartUUID:  "191f1ccf-9e6f-4d2b-bcf8-58f55f8a3d92",
 		BootPartUUID: "4b0bb0c8-0649-47d1-927b-66ad2711115f",
 		RootPartUUID: "fa2cde06-09bb-40ee-b228-7287c6f835d7",
+		SlotAName:    "Omarchy",
+		SlotBName:    "Omarchy",
+	}
+	e.slotAIsolated = &ABPrepStatus{
+		ESPUUID:            slotADefaultESPUUID,
+		BootUUID:           slotADefaultBootUUID,
+		RootUUID:           "eb034d46-2ea7-40e4-8917-770ab150ed21",
+		ESPIsolated:        true,
+		BootIsolated:       true,
+		RootIsolated:       true,
+		FstabClean:         true,
+		MkinitcpioIsolated: true,
+	}
+	e.partInfo = map[string]abPartInfo{
+		e.cfg.ESPPartUUID:  {PartType: gptTypeEFI, FSType: "vfat", Size: 512 << 20},
+		e.cfg.BootPartUUID: {PartType: gptTypeLinux, FSType: "ext4", Size: 1 << 30},
+		e.cfg.RootPartUUID: {PartType: gptTypeLinux, FSType: "btrfs", Size: 100 << 30},
 	}
 	if err := SaveABConfig(e.cfgPath, &e.cfg); err != nil {
 		t.Fatal(err)
@@ -165,6 +184,15 @@ func (e *fakeABEnv) flasher() *ABFlasher {
 				return true, mp, nil
 			}
 			return false, "", nil
+		},
+		CheckSlotAIsolation: func(ctx context.Context) (*ABPrepStatus, error) {
+			return e.slotAIsolated, nil
+		},
+		InspectPart: func(ctx context.Context, pu string) (abPartInfo, error) {
+			if pi, ok := e.partInfo[pu]; ok {
+				return pi, nil
+			}
+			return abPartInfo{}, os.ErrNotExist
 		},
 		ListVolumes: func(ctx context.Context) ([]blessVolume, error) {
 			return e.vols, nil
@@ -396,7 +424,9 @@ func TestABFlasherSafetyRefusalsLeaveDiskUntouched(t *testing.T) {
 			"esp/m1n1/boot-ctxr.bin":     []byte("confined-stage2-bytes"),
 			"esp/aurora/stage1.macho":    []byte("stage1-macho-bytes"),
 			"esp/ASAHI/stub_info.json":   []byte(`{"vgid":"00000000-0000-0000-0000-000000000000"}`),
+			"esp/asahi./stub_info.json":  []byte(`{"vgid":"00000000-0000-0000-0000-000000000000"}`),
 			"esp/VendorFW/firmware.tar":  []byte("evil-overwrite"),
+			"esp/vendorfw./firmware.tar": []byte("evil-overwrite"),
 			"boot.img":                   []byte("NEW-BOOT"),
 			"root.img":                   []byte("NEW-ROOT"),
 		})
@@ -405,11 +435,10 @@ func TestABFlasherSafetyRefusalsLeaveDiskUntouched(t *testing.T) {
 		}, nil); err != nil {
 			t.Fatalf("Flash: %v", err)
 		}
-		if _, err := os.Stat(filepath.Join(env.espDir, "ASAHI")); !os.IsNotExist(err) {
-			t.Error("uppercase ASAHI/ member must not be extracted onto ESP")
-		}
-		if _, err := os.Stat(filepath.Join(env.espDir, "VendorFW")); !os.IsNotExist(err) {
-			t.Error("mixed-case VendorFW/ member must not be extracted onto ESP")
+		for _, forbidden := range []string{"ASAHI", "asahi.", "VendorFW", "vendorfw."} {
+			if _, err := os.Stat(filepath.Join(env.espDir, forbidden)); !os.IsNotExist(err) {
+				t.Errorf("%s/ member must not be extracted onto ESP", forbidden)
+			}
 		}
 		if b, err := os.ReadFile(filepath.Join(env.espDir, "vendorfw/firmware.tar")); err != nil || string(b) != "vendorfw-bytes" {
 			t.Fatalf("vendorfw/firmware.tar altered: %v %q", err, string(b))
@@ -458,6 +487,97 @@ func TestABFlasherSafetyRefusalsLeaveDiskUntouched(t *testing.T) {
 		}
 		if _, err := os.Stat(filepath.Join(env.slotBRoot, "var/lib/maclab-ab/inputs", wantScriptSHA)); err != nil {
 			t.Fatalf("expected staged script in inputs/%s: %v", wantScriptSHA, err)
+		}
+	})
+
+	t.Run("non-isolated Slot A refused with stageUnchanged", func(t *testing.T) {
+		env := newFakeABEnv(t, "26.6.2")
+		env.slotAIsolated = &ABPrepStatus{
+			Problems: []string{"/ uses stock Omarchy Root btrfs FSID 4f4d5801-524f-4f54-8000-000000000001"},
+		}
+		_, err := env.flasher().Flash(context.Background(), "", api.ImageFlashArgs{
+			Source: api.ImageSource{LocalPath: env.zipPath, SHA256: env.zipSHA},
+		}, nil)
+		if err == nil || !strings.Contains(err.Error(), "not isolated") {
+			t.Fatalf("expected Slot A isolation refusal, got %v", err)
+		}
+		if !strings.Contains(err.Error(), "ab-prep") {
+			t.Errorf("expected actionable ab-prep guidance, got %v", err)
+		}
+		if b, _ := os.ReadFile(env.rootFile); string(b) != "old-root" {
+			t.Error("Slot B root must remain untouched on isolation refusal")
+		}
+	})
+
+	t.Run("non-Linux GPT parttype refused (e.g. APFS partition)", func(t *testing.T) {
+		env := newFakeABEnv(t, "26.6.2")
+		env.partInfo[env.cfg.RootPartUUID] = abPartInfo{PartType: "7c3457ef-0000-11aa-aa11-00306543ecac", FSType: "apfs", Size: 100 << 30}
+		_, err := env.flasher().Flash(context.Background(), "", api.ImageFlashArgs{
+			Source: api.ImageSource{LocalPath: env.zipPath, SHA256: env.zipSHA},
+		}, nil)
+		if err == nil || !strings.Contains(err.Error(), "GPT parttype") {
+			t.Fatalf("expected GPT parttype refusal, got %v", err)
+		}
+		if b, _ := os.ReadFile(env.rootFile); string(b) != "old-root" {
+			t.Error("partition must remain untouched when GPT parttype is wrong")
+		}
+	})
+
+	t.Run("partition smaller than root.img refused before writing", func(t *testing.T) {
+		env := newFakeABEnv(t, "26.6.2")
+		env.partInfo[env.cfg.RootPartUUID] = abPartInfo{PartType: gptTypeLinux, FSType: "btrfs", Size: 4}
+		_, err := env.flasher().Flash(context.Background(), "", api.ImageFlashArgs{
+			Source: api.ImageSource{LocalPath: env.zipPath, SHA256: env.zipSHA},
+		}, nil)
+		if err == nil || !strings.Contains(err.Error(), "smaller than root.img") {
+			t.Fatalf("expected size refusal, got %v", err)
+		}
+		if b, _ := os.ReadFile(env.rootFile); string(b) != "old-root" {
+			t.Error("Slot B root must remain untouched on size refusal")
+		}
+	})
+
+	t.Run("Slot B volume name shift refused when pinned in ab.json", func(t *testing.T) {
+		env := newFakeABEnv(t, "26.6.2")
+		env.cfg.SlotBName = "Omarchy 2"
+		if err := SaveABConfig(env.cfgPath, &env.cfg); err != nil {
+			t.Fatal(err)
+		}
+		env.vols = []blessVolume{
+			{Index: "2", Name: "Omarchy", Default: true},
+			{Index: "3", Name: "Asahi Fedora"},
+		}
+		_, err := env.flasher().Flash(context.Background(), "", api.ImageFlashArgs{
+			Source: api.ImageSource{LocalPath: env.zipPath, SHA256: env.zipSHA},
+		}, nil)
+		if err == nil || !strings.Contains(err.Error(), "ab.json pins") {
+			t.Fatalf("expected pinned name mismatch refusal, got %v", err)
+		}
+	})
+
+	t.Run("SkipBlessNext defers blessNext until ArmSlotBNext and CancelSlotBNext re-blesses Slot A", func(t *testing.T) {
+		env := newFakeABEnv(t, "26.6.2")
+		fl := env.flasher()
+		fl.SkipBlessNext = true
+		if _, err := fl.Flash(context.Background(), "", api.ImageFlashArgs{
+			Source: api.ImageSource{LocalPath: env.zipPath, SHA256: env.zipSHA},
+		}, nil); err != nil {
+			t.Fatalf("Flash with SkipBlessNext: %v", err)
+		}
+		if env.blessedTo != "" {
+			t.Fatalf("SkipBlessNext=true should not arm during Flash, got blessedTo=%q", env.blessedTo)
+		}
+		if err := fl.ArmSlotBNext(context.Background(), "3"); err != nil {
+			t.Fatalf("ArmSlotBNext: %v", err)
+		}
+		if env.blessedTo != "3" {
+			t.Fatalf("ArmSlotBNext blessedTo=%q, want 3", env.blessedTo)
+		}
+		if err := fl.CancelSlotBNext(context.Background()); err != nil {
+			t.Fatalf("CancelSlotBNext: %v", err)
+		}
+		if env.blessedTo != "2" {
+			t.Fatalf("CancelSlotBNext blessedTo=%q, want 2 (Slot A)", env.blessedTo)
 		}
 	})
 }

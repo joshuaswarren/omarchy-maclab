@@ -92,6 +92,19 @@ func TestImageJobAdmissionGates(t *testing.T) {
 		if err == nil || code != 400 {
 			t.Fatalf("expected 400 local_path refusal, got code=%d err=%v", code, err)
 		}
+
+		// Plain HTTP catalog_url and metadata_url must be refused by labd.
+		_, code, err = l.s.submit(imageTestMaintainer, api.JobSpec{
+			Device: l.name,
+			Holder: "tester",
+			Image: &api.ImageJobSpec{
+				Source:     api.ImageSource{Channel: "edge", CatalogURL: "http://evil.example/cat.json"},
+				AllowNoOOB: true,
+			},
+		}, "")
+		if err == nil || code != 400 || !strings.Contains(err.Error(), "https://") {
+			t.Fatalf("expected 400 non-HTTPS catalog_url refusal, got code=%d err=%v", code, err)
+		}
 	})
 
 	t.Run("refuses non-Maintainer M team member", func(t *testing.T) {
@@ -270,6 +283,215 @@ func TestImageJobFailureModes(t *testing.T) {
 			if strings.Contains(ev.Msg, "restoring") {
 				t.Errorf("unexpected restoring event on image job: %s", ev.Msg)
 			}
+		}
+	})
+
+	t.Run("afterAck arm failure cancels one-shot and leaves Mac up", func(t *testing.T) {
+		l := newLabWith(t, labConfig{oob: true})
+		l.baseline()
+		takeTestLease(t, l, imageTestMaintainer, "tester")
+
+		beforeBoot, _, _ := l.sim.Identity()
+		l.sim.SetImageBehavior(&agent.SimImageBehavior{
+			ArmErr: errors.New("asahi-bless failed"),
+		})
+		j := runAsMaintainer(t, l, api.JobSpec{
+			Device: l.name,
+			Holder: "tester",
+			Image:  &api.ImageJobSpec{Source: api.ImageSource{Channel: "edge"}},
+		})
+		if j.Outcome != api.OutcomeInfra || !strings.Contains(j.Summary, "arming Slot B one-shot boot") {
+			t.Fatalf("outcome = %s (%s), want infra_error on arm failure", j.Outcome, j.Summary)
+		}
+		arms, cancels := l.sim.ImageArmStats()
+		if arms != 1 || cancels != 1 {
+			t.Fatalf("expected 1 arm and 1 cancel, got arms=%d cancels=%d", arms, cancels)
+		}
+		if afterBoot, _, _ := l.sim.Identity(); afterBoot != beforeBoot {
+			t.Fatalf("Mac rebooted after arm failure: %s -> %s", beforeBoot, afterBoot)
+		}
+	})
+
+	t.Run("flash timeout causes forgotten command: dropped cancels one-shot and never reboots", func(t *testing.T) {
+		origFlashTimeout := imageFlashTimeout
+		imageFlashTimeout = 300 * time.Millisecond
+		t.Cleanup(func() { imageFlashTimeout = origFlashTimeout })
+
+		l := newLabWith(t, labConfig{oob: true})
+		l.baseline()
+		takeTestLease(t, l, imageTestMaintainer, "tester")
+
+		beforeBoot, _, _ := l.sim.Identity()
+		gate := make(chan struct{})
+		started := make(chan struct{})
+		l.sim.SetImageBehavior(&agent.SimImageBehavior{
+			FlashGate:    gate,
+			FlashStarted: started,
+		})
+		j, code, err := l.s.submit(imageTestMaintainer, api.JobSpec{
+			Device: l.name,
+			Holder: "tester",
+			Image:  &api.ImageJobSpec{Source: api.ImageSource{Channel: "edge"}},
+		}, "")
+		if err != nil {
+			t.Fatalf("submit (%d): %v", code, err)
+		}
+		<-started
+		// Wait for labd to time out CmdImageFlash and finish the job.
+		done := l.wait(j.ID, 15*time.Second)
+		if done.Outcome != api.OutcomeInfra {
+			t.Fatalf("outcome = %s (%s), want infra_error on flash timeout", done.Outcome, done.Summary)
+		}
+		// Now let FlashImage finish: agent reports the late result, labd answers
+		// Forgotten, so afterAck.dropped must cancel the one-shot and NOT reboot.
+		close(gate)
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, cancels := l.sim.ImageArmStats(); cancels >= 1 {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		arms, cancels := l.sim.ImageArmStats()
+		if arms != 1 || cancels != 1 {
+			t.Fatalf("expected dropped afterAck to cancel one-shot: arms=%d cancels=%d", arms, cancels)
+		}
+		if afterBoot, _, _ := l.sim.Identity(); afterBoot != beforeBoot {
+			t.Fatalf("Mac rebooted after forgotten flash: %s -> %s", beforeBoot, afterBoot)
+		}
+	})
+
+	t.Run("cancel while in Slot B waits for Slot A return before releasing Mac", func(t *testing.T) {
+		origWaitMargin := imageWaitMargin
+		imageWaitMargin = 2 * time.Second
+		t.Cleanup(func() { imageWaitMargin = origWaitMargin })
+
+		l := newLabWith(t, labConfig{oob: true})
+		l.baseline()
+		takeTestLease(t, l, imageTestMaintainer, "tester")
+
+		entered := make(chan struct{})
+		returnGate := make(chan struct{})
+		l.sim.SetImageBehavior(&agent.SimImageBehavior{
+			SlotBEntered:    entered,
+			SlotBReturnGate: returnGate,
+		})
+		j, code, err := l.s.submit(imageTestMaintainer, api.JobSpec{
+			Device: l.name,
+			Holder: "tester",
+			Image: &api.ImageJobSpec{
+				Source:         api.ImageSource{Channel: "edge"},
+				RunDeadlineSec: 5,
+			},
+		}, "")
+		if err != nil {
+			t.Fatalf("submit (%d): %v", code, err)
+		}
+		<-entered
+		if !l.s.cancelJob(j.ID, "user canceled") {
+			t.Fatal("cancelJob returned false")
+		}
+		// Give runner time to notice cancel; it must NOT finish while Slot B is still running.
+		time.Sleep(300 * time.Millisecond)
+		if cur, err := l.s.store.job(j.ID); err == nil && cur.State == api.JobDone {
+			t.Fatalf("job finished early while Mac was still in Slot B: %+v", cur)
+		}
+		// Now let Slot B reboot back to Slot A.
+		close(returnGate)
+		done := l.wait(j.ID, 15*time.Second)
+		if done.Outcome != api.OutcomeCanceled || !strings.Contains(done.Summary, "Slot A returned") {
+			t.Fatalf("outcome = %s (%s), want canceled after Slot A returned", done.Outcome, done.Summary)
+		}
+		if d := l.s.dev(l.name).snapshot(); d.State != api.StateReady {
+			t.Fatalf("device state after return = %s, want ready", d.State)
+		}
+	})
+
+	t.Run("Slot B hang recovered by OOB hard reset harvests @log and reports crashed_or_hung", func(t *testing.T) {
+		origWaitMargin, origOOBMargin := imageWaitMargin, imageOOBWaitMargin
+		imageWaitMargin = 200 * time.Millisecond
+		imageOOBWaitMargin = 2 * time.Second
+		t.Cleanup(func() {
+			imageWaitMargin = origWaitMargin
+			imageOOBWaitMargin = origOOBMargin
+		})
+
+		l := newLabWith(t, labConfig{oob: true})
+		l.baseline()
+		takeTestLease(t, l, imageTestMaintainer, "tester")
+
+		l.sim.SetImageBehavior(&agent.SimImageBehavior{
+			SlotBHang: true,
+			Harvest: &api.ImageHarvestResult{
+				ReachedSlotB: true,
+				Error:        "Slot B hung before runner finished",
+			},
+		})
+		j := runAsMaintainer(t, l, api.JobSpec{
+			Device:         l.name,
+			Holder:         "tester",
+			BootTimeoutSec: 1,
+			Image: &api.ImageJobSpec{
+				Source:         api.ImageSource{Channel: "edge"},
+				RunDeadlineSec: 1,
+			},
+		})
+		if j.Outcome != api.OutcomeCrashedOrHung || !strings.Contains(j.Summary, "OOB hard reset") {
+			t.Fatalf("outcome = %s (%s), want crashed_or_hung with OOB hard reset", j.Outcome, j.Summary)
+		}
+		if len(j.Result.Recovery) == 0 || !strings.Contains(j.Result.Recovery[0], "oob hard reset") {
+			t.Fatalf("expected oob hard reset in Recovery, got %v", j.Result.Recovery)
+		}
+		if j.Result.Image == nil || j.Result.Image.Harvest == nil || !j.Result.Image.Harvest.ReachedSlotB {
+			t.Fatalf("expected harvested @log after OOB reset, got %+v", j.Result.Image)
+		}
+	})
+
+	t.Run("Slot B hang without OOB marks NeedsHands and reports lost_contact", func(t *testing.T) {
+		origWaitMargin := imageWaitMargin
+		imageWaitMargin = 200 * time.Millisecond
+		t.Cleanup(func() { imageWaitMargin = origWaitMargin })
+
+		l := newLabWith(t, labConfig{oob: false})
+		l.baseline()
+		takeTestLease(t, l, imageTestMaintainer, "tester")
+
+		l.sim.SetImageBehavior(&agent.SimImageBehavior{
+			SlotBHang: true,
+		})
+		j := runAsMaintainer(t, l, api.JobSpec{
+			Device:         l.name,
+			Holder:         "tester",
+			BootTimeoutSec: 1,
+			Image: &api.ImageJobSpec{
+				Source:         api.ImageSource{Channel: "edge"},
+				AllowNoOOB:     true,
+				RunDeadlineSec: 1,
+			},
+		})
+		if j.Outcome != api.OutcomeLostContact {
+			t.Fatalf("outcome = %s (%s), want lost_contact", j.Outcome, j.Summary)
+		}
+		if d := l.s.dev(l.name).snapshot(); d.State != api.StateNeedsHands {
+			t.Fatalf("device state = %s, want needs_hands", d.State)
+		}
+	})
+
+	t.Run("harvest error reports infra_error", func(t *testing.T) {
+		l := newLabWith(t, labConfig{oob: true})
+		l.baseline()
+		takeTestLease(t, l, imageTestMaintainer, "tester")
+
+		l.sim.SetImageBehavior(&agent.SimImageBehavior{
+			HarvestErr: errors.New("mount Slot B @log read-only: I/O error"),
+		})
+		j := runAsMaintainer(t, l, api.JobSpec{
+			Device: l.name,
+			Holder: "tester",
+			Image:  &api.ImageJobSpec{Source: api.ImageSource{Channel: "edge"}},
+		})
+		if j.Outcome != api.OutcomeInfra || !strings.Contains(j.Summary, "harvesting Slot B @log failed") {
+			t.Fatalf("outcome = %s (%s), want infra_error on harvest failure", j.Outcome, j.Summary)
 		}
 	})
 }

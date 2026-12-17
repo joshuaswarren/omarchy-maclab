@@ -4,23 +4,42 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/omacom/omarchy-maclab/internal/api"
 )
 
 type abImager interface {
 	FlashImage(ctx context.Context, job string, a api.ImageFlashArgs, fetch Fetcher) (*api.ImageFlashResult, error)
+	ArmImageNext(ctx context.Context, slotBIndex string) error
+	CancelImageNext(ctx context.Context) error
 	HarvestImage(ctx context.Context, job, runID, outDir string) (*api.ImageHarvestResult, error)
 }
 
-// FlashImage implements abImager for a real Linux Slot A Mac.
+// FlashImage implements abImager for a real Linux Slot A Mac. It skips arming
+// `asahi-bless --next` so Agent.imageFlash can arm it in afterAck.check right
+// before the report goes to labd and cancel it in afterAck.dropped if labd
+// already gave up.
 func (l *Linux) FlashImage(ctx context.Context, job string, a api.ImageFlashArgs, fetch Fetcher) (*api.ImageFlashResult, error) {
 	f := &ABFlasher{
-		ConfigPath: ABConfigPath,
-		WorkDir:    l.WorkDir,
-		AllowLocal: false,
+		ConfigPath:    ABConfigPath,
+		WorkDir:       l.WorkDir,
+		AllowLocal:    false,
+		SkipBlessNext: true,
 	}
 	return f.Flash(ctx, job, a, fetch)
+}
+
+// ArmImageNext implements abImager for a real Linux Slot A Mac.
+func (l *Linux) ArmImageNext(ctx context.Context, slotBIndex string) error {
+	f := &ABFlasher{ConfigPath: ABConfigPath, WorkDir: l.WorkDir}
+	return f.ArmSlotBNext(ctx, slotBIndex)
+}
+
+// CancelImageNext implements abImager for a real Linux Slot A Mac.
+func (l *Linux) CancelImageNext(ctx context.Context) error {
+	f := &ABFlasher{ConfigPath: ABConfigPath, WorkDir: l.WorkDir}
+	return f.CancelSlotBNext(ctx)
 }
 
 // HarvestImage implements abImager for a real Linux Slot A Mac.
@@ -48,7 +67,37 @@ func (a *Agent) imageFlash(ctx context.Context, c api.Command, fetch Fetcher) (a
 	if err != nil {
 		return nil, nil, err
 	}
-	return res, &afterAck{run: a.rebootLater}, nil
+	return res, a.imageFlashAfterAck(im, res.SlotBIndex), nil
+}
+
+// imageFlashAfterAck mirrors labBootAfterAck: it arms `asahi-bless --next` for
+// Slot B right before reporting success to labd, re-blesses Slot A if labd
+// already gave up (dropped/Forgotten), and cancels the one-shot if Reboot fails.
+func (a *Agent) imageFlashAfterAck(im abImager, slotBIndex string) *afterAck {
+	cancelNext := func() {
+		if cerr := im.CancelImageNext(context.Background()); cerr != nil {
+			a.log.Printf("cancelling Slot B one-shot boot: %v", cerr)
+		}
+	}
+	return &afterAck{
+		check: func() error {
+			if err := im.ArmImageNext(context.Background(), slotBIndex); err != nil {
+				cancelNext()
+				return fmt.Errorf("arming Slot B one-shot boot: %w", err)
+			}
+			return nil
+		},
+		dropped: func() {
+			cancelNext()
+		},
+		run: func() {
+			a.log.Printf("rebooting")
+			if err := a.sys.Reboot(); err != nil {
+				a.log.Printf("reboot: %v", err)
+				cancelNext()
+			}
+		},
+	}
 }
 
 func (a *Agent) imageHarvest(ctx context.Context, c api.Command) (any, error) {

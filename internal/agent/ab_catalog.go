@@ -32,6 +32,7 @@ const (
 
 	maxCatalogEnvelopeBytes = 2 << 20
 	maxInstallerDataBytes   = 1 << 20
+	maxImageZipBytes        = 16 << 30 // 16 GiB hard cap on downloaded OS image zips
 )
 
 // DefaultCatalogURLs returns the signed catalog URLs to try for a channel.
@@ -180,11 +181,12 @@ type ResolvedImage struct {
 
 // ImageCache manages verified OS image zip downloads on Slot A.
 type ImageCache struct {
-	Dir            string
-	MaxZips        int
-	Client         *http.Client
-	CatalogPubKey  ed25519.PublicKey
-	Log            func(string, ...any)
+	Dir           string
+	MaxZips       int
+	MaxZipBytes   int64 // defaults to maxImageZipBytes (16 GiB)
+	Client        *http.Client
+	CatalogPubKey ed25519.PublicKey
+	Log           func(string, ...any)
 }
 
 func (c *ImageCache) client() *http.Client {
@@ -206,6 +208,13 @@ func (c *ImageCache) maxZips() int {
 		return c.MaxZips
 	}
 	return DefaultImageCacheMaxZips
+}
+
+func (c *ImageCache) maxZipBytes() int64 {
+	if c.MaxZipBytes > 0 {
+		return c.MaxZipBytes
+	}
+	return maxImageZipBytes
 }
 
 func (c *ImageCache) logf(format string, args ...any) {
@@ -452,9 +461,14 @@ func (c *ImageCache) DownloadResumable(ctx context.Context, url, wantSHA string)
 		return dst, nil
 	}
 	part := dst + ".part"
+	maxBytes := c.maxZipBytes()
 	var offset int64
 	if st, err := os.Stat(part); err == nil && st.Mode().IsRegular() {
 		offset = st.Size()
+		if offset > maxBytes {
+			os.Remove(part)
+			offset = 0
+		}
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -473,9 +487,15 @@ func (c *ImageCache) DownloadResumable(ctx context.Context, url, wantSHA string)
 	var f *os.File
 	switch {
 	case resp.StatusCode == http.StatusPartialContent && offset > 0:
+		if resp.ContentLength > 0 && offset+resp.ContentLength > maxBytes {
+			return "", fmt.Errorf("download %s: size %d exceeds %d byte limit", url, offset+resp.ContentLength, maxBytes)
+		}
 		c.logf("resuming image download at %d bytes", offset)
 		f, err = os.OpenFile(part, os.O_WRONLY|os.O_APPEND, 0o644)
 	case resp.StatusCode == http.StatusOK:
+		if resp.ContentLength > maxBytes {
+			return "", fmt.Errorf("download %s: size %d exceeds %d byte limit", url, resp.ContentLength, maxBytes)
+		}
 		offset = 0
 		f, err = os.OpenFile(part, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	case resp.StatusCode == http.StatusRequestedRangeNotSatisfiable && offset > 0:
@@ -488,7 +508,8 @@ func (c *ImageCache) DownloadResumable(ctx context.Context, url, wantSHA string)
 		return "", err
 	}
 	if f != nil {
-		_, cerr := io.Copy(f, resp.Body)
+		remaining := maxBytes - offset
+		n, cerr := io.Copy(f, io.LimitReader(resp.Body, remaining+1))
 		serr := f.Sync()
 		clerr := f.Close()
 		if cerr != nil {
@@ -499,6 +520,10 @@ func (c *ImageCache) DownloadResumable(ctx context.Context, url, wantSHA string)
 		}
 		if clerr != nil {
 			return "", clerr
+		}
+		if n > remaining {
+			os.Remove(part)
+			return "", fmt.Errorf("download %s: exceeded %d byte limit", url, maxBytes)
 		}
 	}
 
