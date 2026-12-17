@@ -125,7 +125,9 @@ func VerifyCatalogEnvelope(data []byte, pubKey ed25519.PublicKey) (*SignedCatalo
 // "apple,j815"). It never silently substitutes another model's entry.
 // When allowUnlisted is true and deviceID is not listed, it falls back to an
 // enabled entry ONLY when every enabled entry in the catalog shares the exact
-// same non-empty PayloadDigest, returning fallback=true and the entry used.
+// same non-empty PayloadDigest AND the exact same MetadataDigest (refusing
+// unpinned metadataArtifact URLs without a digest), returning fallback=true
+// and the entry used.
 func SelectCatalogModel(cat *SignedCatalog, deviceID string, allowUnlisted bool) (model *CatalogModel, fallback bool, err error) {
 	want := strings.ToLower(strings.TrimSpace(deviceID))
 	var enabled []*CatalogModel
@@ -140,7 +142,7 @@ func SelectCatalogModel(cat *SignedCatalog, deviceID string, allowUnlisted bool)
 		enabled = append(enabled, m)
 	}
 	if !allowUnlisted {
-		return nil, false, fmt.Errorf("device %q is not enabled in %s catalog (pass --allow-unlisted-model when all enabled catalog entries share one payload, or pass --image-url + --sha256 / --image-file explicitly)", deviceID, cat.Channel)
+		return nil, false, fmt.Errorf("device %q is not enabled in %s catalog (pass --allow-unlisted-model when all enabled catalog entries share one payload and metadata digest, or pass --image-url + --sha256 / --image-file explicitly)", deviceID, cat.Channel)
 	}
 	if len(enabled) == 0 {
 		return nil, false, fmt.Errorf("device %q is not enabled in %s catalog and catalog has no enabled models", deviceID, cat.Channel)
@@ -149,11 +151,28 @@ func SelectCatalogModel(cat *SignedCatalog, deviceID string, allowUnlisted bool)
 	if !reSHA256.MatchString(firstDigest) {
 		return nil, false, fmt.Errorf("catalog entry %q has invalid payloadDigest %q", enabled[0].DeviceIdentifier, enabled[0].PayloadDigest)
 	}
+	firstMeta := trimSHA256Prefix(enabled[0].MetadataDigest)
+	if firstMeta != "" && !reSHA256.MatchString(firstMeta) {
+		return nil, false, fmt.Errorf("catalog entry %q has invalid metadataDigest %q", enabled[0].DeviceIdentifier, enabled[0].MetadataDigest)
+	}
+	if firstMeta == "" && enabled[0].MetadataArtifact.SourceURL != "" {
+		return nil, false, fmt.Errorf("device %q is not enabled in %s catalog and --allow-unlisted-model refused: catalog entry %s has metadataArtifact without a uniform metadataDigest",
+			deviceID, cat.Channel, enabled[0].DeviceIdentifier)
+	}
 	for _, m := range enabled[1:] {
 		d := trimSHA256Prefix(m.PayloadDigest)
 		if d != firstDigest {
 			return nil, false, fmt.Errorf("device %q is not enabled in %s catalog and --allow-unlisted-model refused: enabled catalog entries do not share one payloadDigest (%s=%s, %s=%s)",
 				deviceID, cat.Channel, enabled[0].DeviceIdentifier, firstDigest, m.DeviceIdentifier, d)
+		}
+		md := trimSHA256Prefix(m.MetadataDigest)
+		if md != firstMeta {
+			return nil, false, fmt.Errorf("device %q is not enabled in %s catalog and --allow-unlisted-model refused: enabled catalog entries do not share one metadataDigest (%s=%s, %s=%s)",
+				deviceID, cat.Channel, enabled[0].DeviceIdentifier, firstMeta, m.DeviceIdentifier, md)
+		}
+		if firstMeta == "" && m.MetadataArtifact.SourceURL != "" {
+			return nil, false, fmt.Errorf("device %q is not enabled in %s catalog and --allow-unlisted-model refused: catalog entry %s has metadataArtifact without a uniform metadataDigest",
+				deviceID, cat.Channel, m.DeviceIdentifier)
 		}
 	}
 	return enabled[0], true, nil
@@ -318,8 +337,12 @@ func (c *ImageCache) Resolve(ctx context.Context, src api.ImageSource, deviceID 
 		catalogFallback = fallback
 		payloadURL = model.PayloadArtifact.SourceURL
 		payloadSHA = trimSHA256Prefix(model.PayloadDigest)
-		metaURL = model.MetadataArtifact.SourceURL
 		metaSHA = trimSHA256Prefix(model.MetadataDigest)
+		// On unlisted-model fallback, only consume metadata/supported_fw when
+		// metadataDigest is present (and verified uniform by SelectCatalogModel).
+		if !fallback || reSHA256.MatchString(metaSHA) {
+			metaURL = model.MetadataArtifact.SourceURL
+		}
 		evidenceRev = model.EvidenceRevision
 		if payloadURL == "" || !reSHA256.MatchString(payloadSHA) {
 			return nil, fmt.Errorf("catalog entry for %s has invalid payload artifact or digest", model.DeviceIdentifier)

@@ -264,6 +264,19 @@ func TestVerifyCatalogEnvelopeAndResumableCache(t *testing.T) {
 	payloadBytes := []byte(strings.Repeat("omarchy-image-data-", 1024))
 	sum := sha256.Sum256(payloadBytes)
 	payloadSHA := hex.EncodeToString(sum[:])
+	metaBytes := []byte(`{"os_list":[{"omarchy_target":"apple-silicon-full-os","supported_fw":["13.5","26.6.2"]}]}`)
+	metaSum := sha256.Sum256(metaBytes)
+	metaSHA := hex.EncodeToString(metaSum[:])
+
+	signCat := func(cat SignedCatalog) signedCatalogEnvelope {
+		rawCat, _ := json.Marshal(cat)
+		sig := ed25519.Sign(priv, rawCat)
+		return signedCatalogEnvelope{
+			SchemaVersion: 1,
+			Catalog:       base64.StdEncoding.EncodeToString(rawCat),
+			Signature:     base64.StdEncoding.EncodeToString(sig),
+		}
+	}
 
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -279,9 +292,9 @@ func TestVerifyCatalogEnvelopeAndResumableCache(t *testing.T) {
 			}
 			w.Write(payloadBytes)
 		case "/installer_data.json":
-			w.Write([]byte(`{"os_list":[{"omarchy_target":"apple-silicon-full-os","supported_fw":["13.5","26.6.2"]}]}`))
+			w.Write(metaBytes)
 		case "/catalog-edge.signed.json":
-			cat := SignedCatalog{
+			_ = json.NewEncoder(w).Encode(signCat(SignedCatalog{
 				SchemaVersion: 4,
 				Channel:       "edge",
 				Sequence:      42,
@@ -290,6 +303,7 @@ func TestVerifyCatalogEnvelopeAndResumableCache(t *testing.T) {
 						DeviceIdentifier: "apple,j313",
 						Status:           "enabled",
 						PayloadDigest:    "sha256:" + payloadSHA,
+						MetadataDigest:   "sha256:" + metaSHA,
 						EvidenceRevision: "omarchy-mac-edge-test",
 						PayloadArtifact:  CatalogArtifact{SourceURL: srv.URL + "/payload.zip"},
 						MetadataArtifact: CatalogArtifact{SourceURL: srv.URL + "/installer_data.json"},
@@ -298,6 +312,7 @@ func TestVerifyCatalogEnvelopeAndResumableCache(t *testing.T) {
 						DeviceIdentifier: "apple,j413",
 						Status:           "enabled",
 						PayloadDigest:    "sha256:" + payloadSHA,
+						MetadataDigest:   "sha256:" + metaSHA,
 						EvidenceRevision: "omarchy-mac-edge-test",
 						PayloadArtifact:  CatalogArtifact{SourceURL: srv.URL + "/payload.zip"},
 						MetadataArtifact: CatalogArtifact{SourceURL: srv.URL + "/installer_data.json"},
@@ -306,19 +321,12 @@ func TestVerifyCatalogEnvelopeAndResumableCache(t *testing.T) {
 						DeviceIdentifier: "apple,j999",
 						Status:           "disabled",
 						PayloadDigest:    "sha256:" + strings.Repeat("f", 64),
+						MetadataDigest:   "sha256:" + strings.Repeat("e", 64),
 					},
 				},
-			}
-			rawCat, _ := json.Marshal(cat)
-			sig := ed25519.Sign(priv, rawCat)
-			env := signedCatalogEnvelope{
-				SchemaVersion: 1,
-				Catalog:       base64.StdEncoding.EncodeToString(rawCat),
-				Signature:     base64.StdEncoding.EncodeToString(sig),
-			}
-			_ = json.NewEncoder(w).Encode(env)
+			}))
 		case "/catalog-split.signed.json":
-			cat := SignedCatalog{
+			_ = json.NewEncoder(w).Encode(signCat(SignedCatalog{
 				SchemaVersion: 4,
 				Channel:       "edge",
 				Sequence:      43,
@@ -327,24 +335,73 @@ func TestVerifyCatalogEnvelopeAndResumableCache(t *testing.T) {
 						DeviceIdentifier: "apple,j313",
 						Status:           "enabled",
 						PayloadDigest:    "sha256:" + payloadSHA,
+						MetadataDigest:   "sha256:" + metaSHA,
 						PayloadArtifact:  CatalogArtifact{SourceURL: srv.URL + "/payload.zip"},
+						MetadataArtifact: CatalogArtifact{SourceURL: srv.URL + "/installer_data.json"},
 					},
 					{
 						DeviceIdentifier: "apple,j413",
 						Status:           "enabled",
 						PayloadDigest:    "sha256:" + strings.Repeat("1", 64),
+						MetadataDigest:   "sha256:" + metaSHA,
+						PayloadArtifact:  CatalogArtifact{SourceURL: srv.URL + "/payload.zip"},
+						MetadataArtifact: CatalogArtifact{SourceURL: srv.URL + "/installer_data.json"},
+					},
+				},
+			}))
+		case "/catalog-split-meta.signed.json":
+			_ = json.NewEncoder(w).Encode(signCat(SignedCatalog{
+				SchemaVersion: 4,
+				Channel:       "edge",
+				Sequence:      44,
+				Models: []CatalogModel{
+					{
+						DeviceIdentifier: "apple,j313",
+						Status:           "enabled",
+						PayloadDigest:    "sha256:" + payloadSHA,
+						MetadataDigest:   "sha256:" + metaSHA,
+						PayloadArtifact:  CatalogArtifact{SourceURL: srv.URL + "/payload.zip"},
+						MetadataArtifact: CatalogArtifact{SourceURL: srv.URL + "/installer_data.json"},
+					},
+					{
+						DeviceIdentifier: "apple,j413",
+						Status:           "enabled",
+						PayloadDigest:    "sha256:" + payloadSHA,
+						MetadataDigest:   "sha256:" + strings.Repeat("2", 64),
+						PayloadArtifact:  CatalogArtifact{SourceURL: srv.URL + "/payload.zip"},
+						MetadataArtifact: CatalogArtifact{SourceURL: srv.URL + "/installer_data.json"},
+					},
+				},
+			}))
+		case "/catalog-unpinned-meta.signed.json":
+			_ = json.NewEncoder(w).Encode(signCat(SignedCatalog{
+				SchemaVersion: 4,
+				Channel:       "edge",
+				Sequence:      45,
+				Models: []CatalogModel{
+					{
+						DeviceIdentifier: "apple,j313",
+						Status:           "enabled",
+						PayloadDigest:    "sha256:" + payloadSHA,
+						PayloadArtifact:  CatalogArtifact{SourceURL: srv.URL + "/payload.zip"},
+						MetadataArtifact: CatalogArtifact{SourceURL: srv.URL + "/installer_data.json"},
+					},
+				},
+			}))
+		case "/catalog-no-meta.signed.json":
+			_ = json.NewEncoder(w).Encode(signCat(SignedCatalog{
+				SchemaVersion: 4,
+				Channel:       "edge",
+				Sequence:      46,
+				Models: []CatalogModel{
+					{
+						DeviceIdentifier: "apple,j313",
+						Status:           "enabled",
+						PayloadDigest:    "sha256:" + payloadSHA,
 						PayloadArtifact:  CatalogArtifact{SourceURL: srv.URL + "/payload.zip"},
 					},
 				},
-			}
-			rawCat, _ := json.Marshal(cat)
-			sig := ed25519.Sign(priv, rawCat)
-			env := signedCatalogEnvelope{
-				SchemaVersion: 1,
-				Catalog:       base64.StdEncoding.EncodeToString(rawCat),
-				Signature:     base64.StdEncoding.EncodeToString(sig),
-			}
-			_ = json.NewEncoder(w).Encode(env)
+			}))
 		default:
 			http.NotFound(w, r)
 		}
@@ -376,17 +433,36 @@ func TestVerifyCatalogEnvelopeAndResumableCache(t *testing.T) {
 
 	// Unlisted device with --allow-unlisted-model is refused when enabled models have different PayloadDigests.
 	if _, err := cache.Resolve(context.Background(), apiImageSourceChannel(srv.URL+"/catalog-split.signed.json"), "apple,j815", true, nil); err == nil || !strings.Contains(err.Error(), "do not share one payloadDigest") {
-		t.Fatalf("expected refusal when enabled catalog entries have differing digests, got %v", err)
+		t.Fatalf("expected refusal when enabled catalog entries have differing payload digests, got %v", err)
 	}
 
-	// Unlisted device with --allow-unlisted-model succeeds when every enabled entry shares one PayloadDigest,
-	// recording the catalog entry used and CatalogFallback=true.
+	// Unlisted device with --allow-unlisted-model is refused when enabled models have different MetadataDigests.
+	if _, err := cache.Resolve(context.Background(), apiImageSourceChannel(srv.URL+"/catalog-split-meta.signed.json"), "apple,j815", true, nil); err == nil || !strings.Contains(err.Error(), "do not share one metadataDigest") {
+		t.Fatalf("expected refusal when enabled catalog entries have differing metadata digests, got %v", err)
+	}
+
+	// Unlisted device with --allow-unlisted-model is refused when metadataArtifact has no uniform metadataDigest.
+	if _, err := cache.Resolve(context.Background(), apiImageSourceChannel(srv.URL+"/catalog-unpinned-meta.signed.json"), "apple,j815", true, nil); err == nil || !strings.Contains(err.Error(), "metadataArtifact without a uniform metadataDigest") {
+		t.Fatalf("expected refusal when metadataArtifact lacks uniform metadataDigest, got %v", err)
+	}
+
+	// Unlisted device with --allow-unlisted-model succeeds when every enabled entry shares one PayloadDigest
+	// and one MetadataDigest, recording the catalog entry used, CatalogFallback=true, and supported_fw.
 	unlistedResolved, err := cache.Resolve(context.Background(), apiImageSourceChannel(srv.URL+"/catalog-edge.signed.json"), "apple,j815", true, nil)
 	if err != nil {
 		t.Fatalf("Resolve(unlisted, allowUnlisted=true): %v", err)
 	}
-	if !unlistedResolved.CatalogFallback || unlistedResolved.CatalogModel != "apple,j313" || unlistedResolved.SHA256 != payloadSHA {
+	if !unlistedResolved.CatalogFallback || unlistedResolved.CatalogModel != "apple,j313" || unlistedResolved.SHA256 != payloadSHA || len(unlistedResolved.SupportedFW) != 2 {
 		t.Fatalf("unexpected unlisted resolved: %+v", unlistedResolved)
+	}
+
+	// Unlisted device with uniform PayloadDigest and no metadata at all succeeds with empty SupportedFW.
+	noMetaResolved, err := cache.Resolve(context.Background(), apiImageSourceChannel(srv.URL+"/catalog-no-meta.signed.json"), "apple,j815", true, nil)
+	if err != nil {
+		t.Fatalf("Resolve(unlisted, no-meta): %v", err)
+	}
+	if !noMetaResolved.CatalogFallback || len(noMetaResolved.SupportedFW) != 0 {
+		t.Fatalf("unexpected no-meta resolved: %+v", noMetaResolved)
 	}
 
 	// Catalog channel mismatch (requesting "stable" against an "edge"-signed catalog) must fail.

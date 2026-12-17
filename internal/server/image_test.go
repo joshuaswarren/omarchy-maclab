@@ -783,4 +783,44 @@ func TestImageJobFailureModes(t *testing.T) {
 			t.Fatalf("expected Slot A to have rebooted onto 7.3.0-wrong-slot-a (proving KnownGood clause rejected it), got boot=%s kernel=%q", d.BootID, d.Kernel)
 		}
 	})
+
+	t.Run("server plumbs AllowUnlistedModel to agent: false refuses unlisted device, true allows fallback", func(t *testing.T) {
+		l := newLabWith(t, labConfig{oob: true})
+		l.baseline()
+		takeTestLease(t, l, imageTestMaintainer, "tester")
+
+		l.sim.SetImageBehavior(&agent.SimImageBehavior{
+			UnlistedModel: true,
+			CatalogModel:  "apple,j313",
+		})
+
+		// AllowUnlistedModel=false must propagate to agent and be refused cleanly.
+		jRefused := runAsMaintainer(t, l, api.JobSpec{
+			Device: l.name,
+			Holder: "tester",
+			Image: &api.ImageJobSpec{
+				Source:             api.ImageSource{Channel: "edge"},
+				AllowUnlistedModel: false,
+			},
+		})
+		if jRefused.Outcome != api.OutcomeInfra || !strings.Contains(jRefused.Summary, "image flash refused") || !strings.Contains(jRefused.Summary, "not enabled") {
+			t.Fatalf("AllowUnlistedModel=false: outcome=%s summary=%q, want infra_error flash refusal", jRefused.Outcome, jRefused.Summary)
+		}
+
+		// AllowUnlistedModel=true must propagate to agent, pass, and record fallback entry in result and events.
+		jAllowed := runAsMaintainer(t, l, api.JobSpec{
+			Device: l.name,
+			Holder: "tester",
+			Image: &api.ImageJobSpec{
+				Source:             api.ImageSource{Channel: "edge"},
+				AllowUnlistedModel: true,
+			},
+		})
+		if jAllowed.Outcome != api.OutcomePass {
+			t.Fatalf("AllowUnlistedModel=true: outcome=%s (%s), want pass", jAllowed.Outcome, jAllowed.Summary)
+		}
+		if jAllowed.Result.Image == nil || jAllowed.Result.Image.Flash == nil || !jAllowed.Result.Image.Flash.CatalogFallback || jAllowed.Result.Image.Flash.CatalogModel != "apple,j313" {
+			t.Fatalf("expected CatalogFallback=true CatalogModel=apple,j313, got %+v", jAllowed.Result.Image)
+		}
+	})
 }

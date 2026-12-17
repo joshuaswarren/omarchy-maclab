@@ -28,6 +28,7 @@ type SimImageBehavior struct {
 	SlotBUnspentOnce bool          // when true, first boot hangs before iBoot consumes SlotBNext
 	SlotBEntered     chan struct{} // if non-nil, closed once Slot B starts booting
 	SlotBReturnGate  chan struct{} // if non-nil, Slot B stays offline until closed or PowerCycle()
+	UnlistedModel    bool          // when true, FlashImage refuses unless AllowUnlistedModel is set
 	CatalogModel     string
 	CatalogFallback  bool
 	Harvest          *api.ImageHarvestResult
@@ -150,6 +151,9 @@ func (s *Sim) FlashImage(ctx context.Context, job string, a api.ImageFlashArgs, 
 		}
 		return nil, b.FlashErr
 	}
+	if b != nil && b.UnlistedModel && !a.AllowUnlistedModel {
+		return nil, stageUnchanged(fmt.Errorf("device \"apple,j815\" is not enabled in %s catalog", a.Source.Channel))
+	}
 	if a.Source.Artifact != "" && fetch != nil {
 		tmp := filepath.Join(os.TempDir(), "sim-image-"+a.Source.Artifact+".zip")
 		if err := fetch(ctx, a.Source.Artifact, tmp); err != nil {
@@ -168,7 +172,7 @@ func (s *Sim) FlashImage(ctx context.Context, job string, a api.ImageFlashArgs, 
 	catFallback := false
 	if b != nil {
 		catModel = b.CatalogModel
-		catFallback = b.CatalogFallback
+		catFallback = b.CatalogFallback || (b.UnlistedModel && a.AllowUnlistedModel)
 	}
 	return &api.ImageFlashResult{
 		RunID:            a.RunID,

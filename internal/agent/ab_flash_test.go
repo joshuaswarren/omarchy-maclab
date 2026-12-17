@@ -4,7 +4,10 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -732,6 +735,90 @@ func TestABFlasherSafetyRefusalsLeaveDiskUntouched(t *testing.T) {
 		}
 		if ents, _ := os.ReadDir(outside); len(ents) != 0 {
 			t.Fatalf("outside directory was modified through symlink: %v", ents)
+		}
+	})
+
+	t.Run("unlisted device catalog refused unless AllowUnlistedModel is set", func(t *testing.T) {
+		env := newFakeABEnv(t, "26.6.2")
+		pub, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		zipBytes, err := os.ReadFile(env.zipPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		metaBytes := []byte(`{"os_list":[{"omarchy_target":"apple-silicon-full-os","supported_fw":["26.6.2"]}]}`)
+		metaSum := sha256.Sum256(metaBytes)
+		metaSHA := hex.EncodeToString(metaSum[:])
+
+		var srv *httptest.Server
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/payload.zip":
+				_, _ = w.Write(zipBytes)
+			case "/installer_data.json":
+				_, _ = w.Write(metaBytes)
+			case "/catalog-edge.signed.json":
+				cat := SignedCatalog{
+					SchemaVersion: 4,
+					Channel:       "edge",
+					Sequence:      99,
+					Models: []CatalogModel{{
+						DeviceIdentifier: "apple,j313",
+						Status:           "enabled",
+						PayloadDigest:    "sha256:" + env.zipSHA,
+						MetadataDigest:   "sha256:" + metaSHA,
+						PayloadArtifact:  CatalogArtifact{SourceURL: srv.URL + "/payload.zip"},
+						MetadataArtifact: CatalogArtifact{SourceURL: srv.URL + "/installer_data.json"},
+					}},
+				}
+				rawCat, _ := json.Marshal(cat)
+				sig := ed25519.Sign(priv, rawCat)
+				_ = json.NewEncoder(w).Encode(signedCatalogEnvelope{
+					SchemaVersion: 1,
+					Catalog:       base64.StdEncoding.EncodeToString(rawCat),
+					Signature:     base64.StdEncoding.EncodeToString(sig),
+				})
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+
+		f := env.flasher()
+		f.Cache = &ImageCache{
+			Dir:           t.TempDir(),
+			Client:        srv.Client(),
+			CatalogPubKey: pub,
+		}
+		src := api.ImageSource{
+			Channel:    "edge",
+			CatalogURL: srv.URL + "/catalog-edge.signed.json",
+		}
+
+		// With AllowUnlistedModel=false, Flash must refuse apple,j815 before writing anything.
+		_, err = f.Flash(context.Background(), "j-unlisted-off", api.ImageFlashArgs{
+			Source:             src,
+			AllowUnlistedModel: false,
+		}, nil)
+		if err == nil || !errors.Is(err, errStageUnchanged) || !strings.Contains(err.Error(), "not enabled") {
+			t.Fatalf("expected errStageUnchanged refusal for unlisted device with AllowUnlistedModel=false, got %v", err)
+		}
+		if env.blessedTo != "" {
+			t.Errorf("must not arm asahi-bless on unlisted refusal, blessedTo=%q", env.blessedTo)
+		}
+
+		// With AllowUnlistedModel=true, Flash succeeds and records CatalogFallback + CatalogModel.
+		res, err := f.Flash(context.Background(), "j-unlisted-on", api.ImageFlashArgs{
+			Source:             src,
+			AllowUnlistedModel: true,
+		}, nil)
+		if err != nil {
+			t.Fatalf("Flash with AllowUnlistedModel=true failed: %v", err)
+		}
+		if !res.CatalogFallback || res.CatalogModel != "apple,j313" {
+			t.Fatalf("expected CatalogFallback=true CatalogModel=apple,j313, got %+v", res)
 		}
 	})
 }
