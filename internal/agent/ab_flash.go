@@ -319,9 +319,13 @@ func (f *ABFlasher) Flash(ctx context.Context, jobID string, a api.ImageFlashArg
 	if cache == nil {
 		cache = &ImageCache{Log: f.logf}
 	}
-	resolved, err := cache.Resolve(ctx, a.Source, cfg.DeviceIdentifier(), fetch)
+	resolved, err := cache.Resolve(ctx, a.Source, cfg.DeviceIdentifier(), a.AllowUnlistedModel, fetch)
 	if err != nil {
 		return nil, stageUnchanged(err)
+	}
+	if resolved.CatalogFallback {
+		f.logf("WARNING: device %s is not listed in %s catalog; using unified payload from catalog entry %s (--allow-unlisted-model)",
+			cfg.DeviceIdentifier(), a.Source.Channel, resolved.CatalogModel)
 	}
 	f.logf("resolved image %s (sha256=%s lane=%s)", resolved.ZipPath, resolved.SHA256, resolved.Lane)
 
@@ -472,6 +476,8 @@ func (f *ABFlasher) Flash(ctx context.Context, jobID string, a api.ImageFlashArg
 		RunID:            runID,
 		PayloadSHA256:    resolved.SHA256,
 		EvidenceRevision: resolved.EvidenceRevision,
+		CatalogModel:     resolved.CatalogModel,
+		CatalogFallback:  resolved.CatalogFallback,
 		Lane:             resolved.Lane,
 		StubVersion:      stubInfo.SystemVersion.ProductVersion,
 		Stage1Mode:       cfg.Stage1Mode,

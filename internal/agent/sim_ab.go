@@ -17,18 +17,23 @@ type SimImageBehavior struct {
 	Unchanged       bool
 	FlashGate       chan struct{} // if non-nil, FlashImage blocks until closed or ctx canceled
 	FlashStarted    chan struct{} // if non-nil, closed when FlashImage enters
-	ArmErr          error
-	CancelErr       error
-	ArmCalls        int
-	CancelCalls     int
+	ArmErr           error
+	ArmErrOnCall     int // if >0, return ArmErr only on this 1-based ArmImageNext call
+	CancelErr        error
+	ArmCalls         int
+	CancelCalls      int
 	SlotBNext        bool          // true while Slot B one-shot is armed
 	SlotBHang        bool          // when true, booting Slot B hangs until PowerCycle()
+	SlotAHang        bool          // when true, Slot A also hangs after Slot B (simulates failed OOB recovery)
 	SlotBUnspentOnce bool          // when true, first boot hangs before iBoot consumes SlotBNext
 	SlotBEntered     chan struct{} // if non-nil, closed once Slot B starts booting
-	SlotBReturnGate chan struct{} // if non-nil, Slot B stays offline until closed or PowerCycle()
-	Harvest         *api.ImageHarvestResult
-	HarvestErr      error
-	Files           map[string][]byte // relative paths written into outDir during HarvestImage
+	SlotBReturnGate  chan struct{} // if non-nil, Slot B stays offline until closed or PowerCycle()
+	CatalogModel     string
+	CatalogFallback  bool
+	Harvest          *api.ImageHarvestResult
+	HarvestErr       error
+	HarvestFunc      func(ctx context.Context, job, runID, outDir string) (*api.ImageHarvestResult, error)
+	Files            map[string][]byte // relative paths written into outDir during HarvestImage
 }
 
 // SetImageBehavior installs a simulated A/B image behavior on Sim.
@@ -54,7 +59,7 @@ func (s *Sim) ArmImageNext(ctx context.Context, slotBIndex string) error {
 	defer s.mu.Unlock()
 	if s.imageBehavior != nil {
 		s.imageBehavior.ArmCalls++
-		if s.imageBehavior.ArmErr != nil {
+		if s.imageBehavior.ArmErr != nil && (s.imageBehavior.ArmErrOnCall == 0 || s.imageBehavior.ArmCalls == s.imageBehavior.ArmErrOnCall) {
 			return s.imageBehavior.ArmErr
 		}
 		s.imageBehavior.SlotBNext = true
@@ -82,9 +87,14 @@ func (s *Sim) CancelImageNext(ctx context.Context) error {
 func (s *Sim) slotBBoot(gen int) bool {
 	s.mu.Lock()
 	b := s.imageBehavior
-	if b == nil || !b.SlotBNext || gen != s.gen {
+	if b == nil || gen != s.gen {
 		s.mu.Unlock()
 		return false
+	}
+	if !b.SlotBNext {
+		hang := b.SlotAHang
+		s.mu.Unlock()
+		return hang
 	}
 	if b.SlotBUnspentOnce {
 		// Simulate Slot A hanging before iBoot runs, leaving SlotBNext unspent
@@ -154,9 +164,17 @@ func (s *Sim) FlashImage(ctx context.Context, job string, a api.ImageFlashArgs, 
 	if sha == "" {
 		sha = strings.Repeat("e", 64)
 	}
+	catModel := ""
+	catFallback := false
+	if b != nil {
+		catModel = b.CatalogModel
+		catFallback = b.CatalogFallback
+	}
 	return &api.ImageFlashResult{
 		RunID:            a.RunID,
 		PayloadSHA256:    sha,
+		CatalogModel:     catModel,
+		CatalogFallback:  catFallback,
 		Lane:             a.Source.EffectiveLane(),
 		StubVersion:      "26.6.2",
 		Stage1Mode:       Stage1ModeMachO,
@@ -171,6 +189,9 @@ func (s *Sim) HarvestImage(ctx context.Context, job, runID, outDir string) (*api
 	s.mu.Lock()
 	b := s.imageBehavior
 	s.mu.Unlock()
+	if b != nil && b.HarvestFunc != nil {
+		return b.HarvestFunc(ctx, job, runID, outDir)
+	}
 	if b != nil && b.HarvestErr != nil {
 		return nil, b.HarvestErr
 	}

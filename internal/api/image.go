@@ -139,6 +139,7 @@ type ImageFlashArgs struct {
 	RunDeadlineSec         int         `json:"run_deadline_sec,omitempty"`
 	WatchdogOpenTimeoutSec int         `json:"watchdog_open_timeout_sec,omitempty"`
 	ForceStub              bool        `json:"force_stub,omitempty"`
+	AllowUnlistedModel     bool        `json:"allow_unlisted_model,omitempty"`
 	CopyWiFi               bool        `json:"copy_wifi,omitempty"`
 	NoGUI                  bool        `json:"no_gui,omitempty"`
 }
@@ -148,6 +149,8 @@ type ImageFlashResult struct {
 	RunID            string  `json:"run_id"`
 	PayloadSHA256    string  `json:"payload_sha256"`
 	EvidenceRevision string  `json:"evidence_revision,omitempty"`
+	CatalogModel     string  `json:"catalog_model,omitempty"`
+	CatalogFallback  bool    `json:"catalog_fallback,omitempty"`
 	Lane             string  `json:"lane"`
 	StubVersion      string  `json:"stub_version,omitempty"`
 	Stage1Mode       string  `json:"stage1_mode"`
@@ -191,6 +194,7 @@ type ImageJobSpec struct {
 	RunDeadlineSec         int         `json:"run_deadline_sec,omitempty"`
 	WatchdogOpenTimeoutSec int         `json:"watchdog_open_timeout_sec,omitempty"`
 	ForceStub              bool        `json:"force_stub,omitempty"`
+	AllowUnlistedModel     bool        `json:"allow_unlisted_model,omitempty"`
 	AllowNoOOB             bool        `json:"allow_no_oob,omitempty"`
 	CopyWiFi               bool        `json:"copy_wifi,omitempty"`
 	NoGUI                  bool        `json:"no_gui,omitempty"`

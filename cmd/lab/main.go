@@ -98,7 +98,7 @@ const usage = `lab: run kernels and tests on the Macs of Omarchy Mac Lab
   lab run <device> [--kernel <file|sha256|build-id|github-url>] [--cmdline ".."] [--cmdline-base known-good|default|"<cmdline>"] [--cmdline-strip "glob .."] [--verbose-boot] [--test boot-health] [--gui-test gui-smoke]
                    [--script t.sh] [--gui-script t.sh] [--boot-timeout 240] [--script-timeout 90m] [--publish] [--omt-allow ids] [--no-wait]
   lab image <device> (--channel stable|rc|edge | --image-url URL --sha256 HEX | --image-file PATH) [--lane L]
-                     [--test boot-health] [--gui-test gui-smoke] [--script t.sh] [--gui-script t.sh] [--no-gui] [--copy-wifi] [--force-stub] [--allow-no-oob] [--no-wait]
+                     [--test boot-health] [--gui-test gui-smoke] [--script t.sh] [--gui-script t.sh] [--no-gui] [--copy-wifi] [--force-stub] [--allow-unlisted-model] [--allow-no-oob] [--no-wait]
                                       flash a full Omarchy OS image onto Slot B of a leased Lab-owned Mac, boot it
                                       once offline with watchdog protection, and harvest results and logs from @log
   lab crashtest <device>              deliberately panic the Mac and check it recovers by itself

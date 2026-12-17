@@ -287,6 +287,12 @@ type ABSetupOptions struct {
 	Bless        string
 	RootDir      string // "/" except in unit tests
 	Log          func(string, ...any)
+
+	// Optional injectable hooks for unit tests (nil uses real Linux commands).
+	ListVolumes   func(ctx context.Context) ([]blessVolume, error)
+	ListParts     func(ctx context.Context) ([]lsblkDevice, error)
+	ReadSlotAStub func() (*StubInfo, error)
+	ReadStub      func(ctx context.Context, partUUID string) (*StubInfo, error)
 }
 
 type lsblkOutput struct {
@@ -352,11 +358,20 @@ func SetupAB(ctx context.Context, o ABSetupOptions) (*ABConfig, error) {
 	}
 
 	// 1. Inspect asahi-bless volumes and verify Slot A is starred default.
-	out, err := exec.CommandContext(ctx, bless, "--list-volumes").Output()
-	if err != nil {
-		return nil, fmt.Errorf("asahi-bless --list-volumes: %w", err)
+	var vols []blessVolume
+	if o.ListVolumes != nil {
+		var err error
+		vols, err = o.ListVolumes(ctx)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		out, err := exec.CommandContext(ctx, bless, "--list-volumes").Output()
+		if err != nil {
+			return nil, fmt.Errorf("asahi-bless --list-volumes: %w", err)
+		}
+		vols = parseVolumes(string(out))
 	}
-	vols := parseVolumes(string(out))
 	slotAIdx, slotBIdx, slotAName, slotBName, err := selectABVolumes(vols, o.SlotAIndex, o.SlotBIndex)
 	if err != nil {
 		return nil, err
@@ -365,7 +380,12 @@ func SetupAB(ctx context.Context, o ABSetupOptions) (*ABConfig, error) {
 
 	// 2. Inspect block devices, verify Slot A is isolated from stock Omarchy UUIDs,
 	//    and locate Slot A mounts.
-	devs, err := listBlockPartitions(ctx)
+	var devs []lsblkDevice
+	if o.ListParts != nil {
+		devs, err = o.ListParts(ctx)
+	} else {
+		devs, err = listBlockPartitions(ctx)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -377,7 +397,12 @@ func SetupAB(ctx context.Context, o ABSetupOptions) (*ABConfig, error) {
 		return nil, fmt.Errorf("Slot A is not isolated from stock Omarchy UUIDs (%s); run `sudo lab-agent ab-prep --apply` first", strings.Join(iso.Problems, "; "))
 	}
 	slotAESP, slotABoot, slotARoot := detectSlotAPartUUIDs(devs)
-	slotAStub, _ := ReadStubInfo("/boot/efi")
+	var slotAStub *StubInfo
+	if o.ReadSlotAStub != nil {
+		slotAStub, _ = o.ReadSlotAStub()
+	} else {
+		slotAStub, _ = ReadStubInfo("/boot/efi")
+	}
 
 	espUUID := strings.ToLower(strings.TrimSpace(o.ESPPartUUID))
 	bootUUID := strings.ToLower(strings.TrimSpace(o.BootPartUUID))
@@ -426,7 +451,13 @@ func SetupAB(ctx context.Context, o ABSetupOptions) (*ABConfig, error) {
 
 	// Read Slot B's stub_info.json if not already read during discovery.
 	if slotBStub == nil {
-		stub, rerr := readStubInfoFromPartUUID(ctx, espUUID)
+		var stub *StubInfo
+		var rerr error
+		if o.ReadStub != nil {
+			stub, rerr = o.ReadStub(ctx, espUUID)
+		} else {
+			stub, rerr = readStubInfoFromPartUUID(ctx, espUUID)
+		}
 		if rerr != nil {
 			return nil, fmt.Errorf("read Slot B ESP stub_info.json (%s): %w", espUUID, rerr)
 		}

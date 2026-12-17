@@ -1,7 +1,11 @@
 package server
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -147,6 +151,8 @@ func TestImageJobEndToEndPassAndHarvest(t *testing.T) {
 	takeTestLease(t, l, imageTestMaintainer, "tester")
 
 	l.sim.SetImageBehavior(&agent.SimImageBehavior{
+		CatalogModel:    "apple,j313",
+		CatalogFallback: true,
 		Files: map[string][]byte{
 			"summary.txt":                   []byte("boot_check_ok=true\n"),
 			"slotb-journal.txt":             []byte("slotb booted cleanly\n"),
@@ -178,7 +184,8 @@ func TestImageJobEndToEndPassAndHarvest(t *testing.T) {
 			{Name: "gui-smoke", Builtin: "gui-smoke", GUI: true},
 		},
 		Image: &api.ImageJobSpec{
-			Source: api.ImageSource{Channel: "edge"},
+			Source:             api.ImageSource{Channel: "edge"},
+			AllowUnlistedModel: true,
 		},
 	})
 	if j.Outcome != api.OutcomePass {
@@ -186,6 +193,21 @@ func TestImageJobEndToEndPassAndHarvest(t *testing.T) {
 	}
 	if j.Result.Image == nil || j.Result.Image.Flash == nil || j.Result.Image.Harvest == nil {
 		t.Fatalf("expected Image flash+harvest results, got %+v", j.Result.Image)
+	}
+	if !j.Result.Image.Flash.CatalogFallback || j.Result.Image.Flash.CatalogModel != "apple,j313" {
+		t.Errorf("expected CatalogFallback=true CatalogModel=apple,j313, got %+v", j.Result.Image.Flash)
+	}
+	foundFallbackEvent := false
+	for _, ev := range j.Events {
+		if strings.Contains(ev.Msg, "catalog entry apple,j313") && strings.Contains(ev.Msg, "--allow-unlisted-model") {
+			foundFallbackEvent = true
+		}
+	}
+	if !foundFallbackEvent {
+		t.Errorf("expected catalog fallback job event naming apple,j313, got events=%+v", j.Events)
+	}
+	if arms, cancels := l.sim.ImageArmStats(); arms != 2 || cancels != 0 {
+		t.Errorf("expected afterAck check + pre-reboot re-arm (arms=2, cancels=0), got arms=%d cancels=%d", arms, cancels)
 	}
 	if !j.Result.Booted || j.Result.BootKernel != "7.3.0-14-1-ARCH" {
 		t.Errorf("unexpected boot result: booted=%v kernel=%q", j.Result.Booted, j.Result.BootKernel)
@@ -548,6 +570,217 @@ func TestImageJobFailureModes(t *testing.T) {
 		}
 		if d := l.s.dev(l.name).snapshot(); d.State != api.StateReady {
 			t.Fatalf("healthy Mac should return to ready, got %s", d.State)
+		}
+	})
+
+	t.Run("harvest copy I/O error from ABHarvester reports infra_error not tests_failed", func(t *testing.T) {
+		l := newLabWith(t, labConfig{oob: true})
+		l.baseline()
+		takeTestLease(t, l, imageTestMaintainer, "tester")
+
+		dir := t.TempDir()
+		cfgPath := filepath.Join(dir, "ab.json")
+		if err := agent.SaveABConfig(cfgPath, &agent.ABConfig{
+			Version:      1,
+			SlotAIndex:   "2",
+			SlotBIndex:   "3",
+			StubVGID:     "EF3AAD5E-0B1C-4B5C-BA85-F5CB8E2B1E08",
+			DeviceClass:  "j815ap",
+			ChipID:       0x8142,
+			Stage1Mode:   agent.Stage1ModeMachO,
+			ESPPartUUID:  "191f1ccf-9e6f-4d2b-bcf8-58f55f8a3d92",
+			BootPartUUID: "4b0bb0c8-0649-47d1-927b-66ad2711115f",
+			RootPartUUID: "fa2cde06-09bb-40ee-b228-7287c6f835d7",
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		l.sim.SetImageBehavior(&agent.SimImageBehavior{
+			HarvestFunc: func(ctx context.Context, job, runID, outDir string) (*api.ImageHarvestResult, error) {
+				// Pre-create a directory at outDir/data.txt so copying regular file data.txt hits EISDIR.
+				if err := os.MkdirAll(filepath.Join(outDir, "data.txt"), 0o755); err != nil {
+					return nil, err
+				}
+				h := &agent.ABHarvester{
+					ConfigPath:   cfgPath,
+					WorkDir:      dir,
+					CheckMounted: func(string) (bool, string, error) { return false, "", nil },
+					Mount: func(ctx context.Context, opts, dev, target string) error {
+						if err := os.MkdirAll(filepath.Join(target, "maclab-ab"), 0o755); err != nil {
+							return err
+						}
+						b, _ := json.Marshal(api.ImageHarvestResult{
+							RunID:         runID,
+							ReachedSlotB:  true,
+							FirstBootDone: true,
+							BootCheckOK:   true,
+						})
+						if err := os.WriteFile(filepath.Join(target, "maclab-ab/result.json"), b, 0o644); err != nil {
+							return err
+						}
+						return os.WriteFile(filepath.Join(target, "maclab-ab/data.txt"), []byte("payload"), 0o644)
+					},
+					Unmount: func(ctx context.Context, target string) error {
+						if ents, err := os.ReadDir(target); err == nil {
+							for _, ent := range ents {
+								_ = os.RemoveAll(filepath.Join(target, ent.Name()))
+							}
+						}
+						return nil
+					},
+				}
+				return h.Harvest(ctx, runID, outDir)
+			},
+		})
+		j := runAsMaintainer(t, l, api.JobSpec{
+			Device: l.name,
+			Holder: "tester",
+			Image:  &api.ImageJobSpec{Source: api.ImageSource{Channel: "edge"}},
+		})
+		if j.Outcome != api.OutcomeInfra || !strings.Contains(j.Summary, "harvest copy error") {
+			t.Fatalf("outcome = %s (%s), want infra_error on harvest copy I/O error", j.Outcome, j.Summary)
+		}
+	})
+
+	t.Run("afterAck re-arm failure before reboot cancels one-shot and skips reboot", func(t *testing.T) {
+		origWaitMargin := imageWaitMargin
+		imageWaitMargin = 200 * time.Millisecond
+		t.Cleanup(func() { imageWaitMargin = origWaitMargin })
+
+		l := newLabWith(t, labConfig{oob: false})
+		l.baseline()
+		takeTestLease(t, l, imageTestMaintainer, "tester")
+
+		beforeBoot, _, _ := l.sim.Identity()
+		l.sim.SetImageBehavior(&agent.SimImageBehavior{
+			ArmErr:       errors.New("nvram busy on re-arm"),
+			ArmErrOnCall: 2,
+		})
+		j := runAsMaintainer(t, l, api.JobSpec{
+			Device:         l.name,
+			Holder:         "tester",
+			BootTimeoutSec: 1,
+			Image: &api.ImageJobSpec{
+				Source:         api.ImageSource{Channel: "edge"},
+				AllowNoOOB:     true,
+				RunDeadlineSec: 1,
+			},
+		})
+		if j.Outcome != api.OutcomeLostContact {
+			t.Fatalf("outcome = %s (%s), want lost_contact when re-arm aborts reboot", j.Outcome, j.Summary)
+		}
+		arms, cancels := l.sim.ImageArmStats()
+		if arms != 2 || cancels != 1 {
+			t.Fatalf("expected arms=2 cancels=1 on pre-reboot re-arm failure, got arms=%d cancels=%d", arms, cancels)
+		}
+		if afterBoot, _, _ := l.sim.Identity(); afterBoot != beforeBoot {
+			t.Fatalf("Mac rebooted despite pre-reboot re-arm failure: %s -> %s", beforeBoot, afterBoot)
+		}
+	})
+
+	t.Run("afterAck reboot failure cancels Slot B one-shot", func(t *testing.T) {
+		origWaitMargin := imageWaitMargin
+		imageWaitMargin = 200 * time.Millisecond
+		t.Cleanup(func() { imageWaitMargin = origWaitMargin })
+
+		l := newLabWith(t, labConfig{oob: false})
+		l.baseline()
+		takeTestLease(t, l, imageTestMaintainer, "tester")
+
+		beforeBoot, _, _ := l.sim.Identity()
+		l.sim.SetImageBehavior(&agent.SimImageBehavior{})
+		l.sim.FailReboots(1)
+		j := runAsMaintainer(t, l, api.JobSpec{
+			Device:         l.name,
+			Holder:         "tester",
+			BootTimeoutSec: 1,
+			Image: &api.ImageJobSpec{
+				Source:         api.ImageSource{Channel: "edge"},
+				AllowNoOOB:     true,
+				RunDeadlineSec: 1,
+			},
+		})
+		if j.Outcome != api.OutcomeLostContact {
+			t.Fatalf("outcome = %s (%s), want lost_contact when Reboot() fails", j.Outcome, j.Summary)
+		}
+		arms, cancels := l.sim.ImageArmStats()
+		if arms != 2 || cancels != 1 {
+			t.Fatalf("expected arms=2 cancels=1 after Reboot() failure, got arms=%d cancels=%d", arms, cancels)
+		}
+		if afterBoot, _, _ := l.sim.Identity(); afterBoot != beforeBoot {
+			t.Fatalf("Mac rebooted despite FailReboots(1): %s -> %s", beforeBoot, afterBoot)
+		}
+	})
+
+	t.Run("failed OOB recovery marks NeedsHands and reports lost_contact", func(t *testing.T) {
+		origWaitMargin, origOOBMargin := imageWaitMargin, imageOOBWaitMargin
+		imageWaitMargin = 200 * time.Millisecond
+		imageOOBWaitMargin = 300 * time.Millisecond
+		t.Cleanup(func() {
+			imageWaitMargin = origWaitMargin
+			imageOOBWaitMargin = origOOBMargin
+		})
+
+		l := newLabWith(t, labConfig{oob: true})
+		l.baseline()
+		takeTestLease(t, l, imageTestMaintainer, "tester")
+
+		l.sim.SetImageBehavior(&agent.SimImageBehavior{
+			SlotBHang: true,
+			SlotAHang: true,
+		})
+		j := runAsMaintainer(t, l, api.JobSpec{
+			Device:         l.name,
+			Holder:         "tester",
+			BootTimeoutSec: 1,
+			Image: &api.ImageJobSpec{
+				Source:         api.ImageSource{Channel: "edge"},
+				RunDeadlineSec: 1,
+			},
+		})
+		if j.Outcome != api.OutcomeLostContact || !strings.Contains(j.Summary, "even after OOB hard reset") {
+			t.Fatalf("outcome = %s (%s), want lost_contact after failed OOB recovery", j.Outcome, j.Summary)
+		}
+		if len(j.Result.Recovery) != 2 {
+			t.Fatalf("expected 2 OOB hard reset attempts in Recovery, got %v", j.Result.Recovery)
+		}
+		if d := l.s.dev(l.name).snapshot(); d.State != api.StateNeedsHands {
+			t.Fatalf("device state = %s, want needs_hands after failed OOB recovery", d.State)
+		}
+	})
+
+	t.Run("Slot A returning on non-KnownGood kernel is rejected by returnedToSlotA", func(t *testing.T) {
+		origWaitMargin := imageWaitMargin
+		imageWaitMargin = 200 * time.Millisecond
+		t.Cleanup(func() { imageWaitMargin = origWaitMargin })
+
+		l := newLabWith(t, labConfig{oob: false})
+		l.baseline()
+		takeTestLease(t, l, imageTestMaintainer, "tester")
+
+		// After baseline, KnownGood is SimKnownGood. Switch the default kernel so
+		// Slot A boots up on a different kernel after Slot B returns.
+		beforeBoot, _, _ := l.sim.Identity()
+		l.sim.SetDefaultKernel("7.3.0-wrong-slot-a")
+		l.sim.SetImageBehavior(&agent.SimImageBehavior{})
+		j := runAsMaintainer(t, l, api.JobSpec{
+			Device:         l.name,
+			Holder:         "tester",
+			BootTimeoutSec: 1,
+			Image: &api.ImageJobSpec{
+				Source:         api.ImageSource{Channel: "edge"},
+				AllowNoOOB:     true,
+				RunDeadlineSec: 1,
+			},
+		})
+		if j.Outcome != api.OutcomeLostContact {
+			t.Fatalf("outcome = %s (%s), want lost_contact when Slot A returns on non-KnownGood kernel", j.Outcome, j.Summary)
+		}
+		if j.Result.Image != nil && j.Result.Image.Harvest != nil {
+			t.Fatalf("must not harvest when Slot A returned on non-KnownGood kernel, got %+v", j.Result.Image.Harvest)
+		}
+		if d := l.s.dev(l.name).snapshot(); d.BootID == beforeBoot || d.Kernel != "7.3.0-wrong-slot-a" {
+			t.Fatalf("expected Slot A to have rebooted onto 7.3.0-wrong-slot-a (proving KnownGood clause rejected it), got boot=%s kernel=%q", d.BootID, d.Kernel)
 		}
 	})
 }

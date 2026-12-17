@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -284,14 +285,57 @@ func TestVerifyCatalogEnvelopeAndResumableCache(t *testing.T) {
 				SchemaVersion: 4,
 				Channel:       "edge",
 				Sequence:      42,
-				Models: []CatalogModel{{
-					DeviceIdentifier: "apple,j313",
-					Status:           "enabled",
-					PayloadDigest:    "sha256:" + payloadSHA,
-					EvidenceRevision: "omarchy-mac-edge-test",
-					PayloadArtifact:  CatalogArtifact{SourceURL: srv.URL + "/payload.zip"},
-					MetadataArtifact: CatalogArtifact{SourceURL: srv.URL + "/installer_data.json"},
-				}},
+				Models: []CatalogModel{
+					{
+						DeviceIdentifier: "apple,j313",
+						Status:           "enabled",
+						PayloadDigest:    "sha256:" + payloadSHA,
+						EvidenceRevision: "omarchy-mac-edge-test",
+						PayloadArtifact:  CatalogArtifact{SourceURL: srv.URL + "/payload.zip"},
+						MetadataArtifact: CatalogArtifact{SourceURL: srv.URL + "/installer_data.json"},
+					},
+					{
+						DeviceIdentifier: "apple,j413",
+						Status:           "enabled",
+						PayloadDigest:    "sha256:" + payloadSHA,
+						EvidenceRevision: "omarchy-mac-edge-test",
+						PayloadArtifact:  CatalogArtifact{SourceURL: srv.URL + "/payload.zip"},
+						MetadataArtifact: CatalogArtifact{SourceURL: srv.URL + "/installer_data.json"},
+					},
+					{
+						DeviceIdentifier: "apple,j999",
+						Status:           "disabled",
+						PayloadDigest:    "sha256:" + strings.Repeat("f", 64),
+					},
+				},
+			}
+			rawCat, _ := json.Marshal(cat)
+			sig := ed25519.Sign(priv, rawCat)
+			env := signedCatalogEnvelope{
+				SchemaVersion: 1,
+				Catalog:       base64.StdEncoding.EncodeToString(rawCat),
+				Signature:     base64.StdEncoding.EncodeToString(sig),
+			}
+			_ = json.NewEncoder(w).Encode(env)
+		case "/catalog-split.signed.json":
+			cat := SignedCatalog{
+				SchemaVersion: 4,
+				Channel:       "edge",
+				Sequence:      43,
+				Models: []CatalogModel{
+					{
+						DeviceIdentifier: "apple,j313",
+						Status:           "enabled",
+						PayloadDigest:    "sha256:" + payloadSHA,
+						PayloadArtifact:  CatalogArtifact{SourceURL: srv.URL + "/payload.zip"},
+					},
+					{
+						DeviceIdentifier: "apple,j413",
+						Status:           "enabled",
+						PayloadDigest:    "sha256:" + strings.Repeat("1", 64),
+						PayloadArtifact:  CatalogArtifact{SourceURL: srv.URL + "/payload.zip"},
+					},
+				},
 			}
 			rawCat, _ := json.Marshal(cat)
 			sig := ed25519.Sign(priv, rawCat)
@@ -325,22 +369,37 @@ func TestVerifyCatalogEnvelopeAndResumableCache(t *testing.T) {
 		CatalogPubKey: pub,
 	}
 
-	// Unlisted device is always refused (no silent fallback to another model's entry).
-	if _, err := cache.Resolve(context.Background(), apiImageSourceChannel(srv.URL+"/catalog-edge.signed.json"), "apple,j815", nil); err == nil {
-		t.Fatal("expected refusal for unlisted device")
+	// Unlisted device is refused without --allow-unlisted-model (no silent fallback).
+	if _, err := cache.Resolve(context.Background(), apiImageSourceChannel(srv.URL+"/catalog-edge.signed.json"), "apple,j815", false, nil); err == nil {
+		t.Fatal("expected refusal for unlisted device when allowUnlisted=false")
+	}
+
+	// Unlisted device with --allow-unlisted-model is refused when enabled models have different PayloadDigests.
+	if _, err := cache.Resolve(context.Background(), apiImageSourceChannel(srv.URL+"/catalog-split.signed.json"), "apple,j815", true, nil); err == nil || !strings.Contains(err.Error(), "do not share one payloadDigest") {
+		t.Fatalf("expected refusal when enabled catalog entries have differing digests, got %v", err)
+	}
+
+	// Unlisted device with --allow-unlisted-model succeeds when every enabled entry shares one PayloadDigest,
+	// recording the catalog entry used and CatalogFallback=true.
+	unlistedResolved, err := cache.Resolve(context.Background(), apiImageSourceChannel(srv.URL+"/catalog-edge.signed.json"), "apple,j815", true, nil)
+	if err != nil {
+		t.Fatalf("Resolve(unlisted, allowUnlisted=true): %v", err)
+	}
+	if !unlistedResolved.CatalogFallback || unlistedResolved.CatalogModel != "apple,j313" || unlistedResolved.SHA256 != payloadSHA {
+		t.Fatalf("unexpected unlisted resolved: %+v", unlistedResolved)
 	}
 
 	// Catalog channel mismatch (requesting "stable" against an "edge"-signed catalog) must fail.
-	if _, err := cache.Resolve(context.Background(), api.ImageSource{Channel: "stable", CatalogURL: srv.URL + "/catalog-edge.signed.json"}, "apple,j313", nil); err == nil || !strings.Contains(err.Error(), "catalog channel") {
+	if _, err := cache.Resolve(context.Background(), api.ImageSource{Channel: "stable", CatalogURL: srv.URL + "/catalog-edge.signed.json"}, "apple,j313", false, nil); err == nil || !strings.Contains(err.Error(), "catalog channel") {
 		t.Fatalf("expected catalog channel mismatch refusal, got %v", err)
 	}
 
-	// Listed device succeeds, resumes download, parses supported_fw, and prunes oldest zip.
-	resolved, err := cache.Resolve(context.Background(), apiImageSourceChannel(srv.URL+"/catalog-edge.signed.json"), "apple,j313", nil)
+	// Listed device succeeds, records CatalogModel with CatalogFallback=false, parses supported_fw, and prunes oldest zip.
+	resolved, err := cache.Resolve(context.Background(), apiImageSourceChannel(srv.URL+"/catalog-edge.signed.json"), "apple,j313", false, nil)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
-	if resolved.SHA256 != payloadSHA || len(resolved.SupportedFW) != 2 {
+	if resolved.SHA256 != payloadSHA || len(resolved.SupportedFW) != 2 || resolved.CatalogModel != "apple,j313" || resolved.CatalogFallback {
 		t.Fatalf("unexpected resolved: %+v", resolved)
 	}
 	if _, err := os.Stat(old1); !os.IsNotExist(err) {
@@ -360,7 +419,7 @@ func TestVerifyCatalogEnvelopeAndResumableCache(t *testing.T) {
 	}
 
 	// Local zip SHA-256 mismatch must fail.
-	if _, err := cache.Resolve(context.Background(), api.ImageSource{LocalPath: resolved.ZipPath, SHA256: wrongSHA}, "apple,j313", nil); err == nil || !strings.Contains(err.Error(), "sha256") {
+	if _, err := cache.Resolve(context.Background(), api.ImageSource{LocalPath: resolved.ZipPath, SHA256: wrongSHA}, "apple,j313", false, nil); err == nil || !strings.Contains(err.Error(), "sha256") {
 		t.Fatalf("expected local zip sha256 mismatch error, got %v", err)
 	}
 
@@ -370,7 +429,7 @@ func TestVerifyCatalogEnvelopeAndResumableCache(t *testing.T) {
 		SHA256:         payloadSHA,
 		MetadataURL:    srv.URL + "/installer_data.json",
 		MetadataSHA256: wrongSHA,
-	}, "apple,j313", nil); err == nil || !strings.Contains(err.Error(), "sha256") {
+	}, "apple,j313", false, nil); err == nil || !strings.Contains(err.Error(), "sha256") {
 		t.Fatalf("expected metadata sha256 mismatch error, got %v", err)
 	}
 
@@ -542,5 +601,103 @@ func TestABPrepPartialApplyCommitsFstabHealsDriftAndFailsOnStockRoot(t *testing.
 	})
 	if err != nil || !st.Isolated() {
 		t.Fatalf("expected clean isolated success, got st=%+v err=%v", st, err)
+	}
+}
+
+func TestSetupABRefusesUnisolatedSlotA(t *testing.T) {
+	root := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(root, "etc/mkinitcpio.conf.d"), 0o755)
+	_ = os.WriteFile(filepath.Join(root, "etc/fstab"), []byte("UUID=4F4D-5801 /boot/efi vfat defaults 0 2\nUUID=4f4d5801-424f-4f54-8000-000000000001 /boot ext4 defaults 0 2\n"), 0o644)
+
+	cfgPath := filepath.Join(t.TempDir(), "ab.json")
+	vols := []blessVolume{
+		{Index: "1", Name: "Macintosh HD"},
+		{Index: "2", Name: "Omarchy", Default: true},
+		{Index: "3", Name: "Omarchy"},
+	}
+	slotBParts := []lsblkDevice{
+		{Path: "/dev/nvme0n1p8", PartUUID: "191f1ccf-9e6f-4d2b-bcf8-58f55f8a3d92", PartType: gptTypeEFI, FSType: "vfat", Size: 512 << 20},
+		{Path: "/dev/nvme0n1p9", PartUUID: "4b0bb0c8-0649-47d1-927b-66ad2711115f", PartType: gptTypeLinux, FSType: "ext4", Size: 1 << 30},
+		{Path: "/dev/nvme0n1p10", PartUUID: "fa2cde06-09bb-40ee-b228-7287c6f835d7", PartType: gptTypeLinux, FSType: "btrfs", Size: 30 << 30},
+	}
+	slotAStub := &StubInfo{VGID: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"}
+	slotBStub := &StubInfo{VGID: "EF3AAD5E-0B1C-4B5C-BA85-F5CB8E2B1E08"}
+	slotBStub.ManifestInfo.DeviceClass = "j815ap"
+	slotBStub.ManifestInfo.ChipID = 0x8142
+
+	stockParts := append([]lsblkDevice{
+		{Path: "/dev/nvme0n1p4", PartUUID: "63790b5b-1c39-48a8-912b-374ae2e64363", PartType: gptTypeEFI, UUID: OmarchyStockESPUUID, MountPoints: []string{"/boot/efi"}},
+		{Path: "/dev/nvme0n1p5", PartUUID: "130c7982-c646-4df9-b315-59e8bf29f9ba", PartType: gptTypeLinux, UUID: OmarchyStockBootUUID, MountPoints: []string{"/boot"}},
+		{Path: "/dev/nvme0n1p6", PartUUID: "3ba3516d-9f6c-41d4-a90f-ac512b84495f", PartType: gptTypeLinux, UUID: OmarchyStockRootUUID, MountPoints: []string{"/"}},
+	}, slotBParts...)
+
+	opts := ABSetupOptions{
+		ConfigPath:    cfgPath,
+		RootDir:       root,
+		ESPPartUUID:   slotBParts[0].PartUUID,
+		BootPartUUID:  slotBParts[1].PartUUID,
+		RootPartUUID:  slotBParts[2].PartUUID,
+		ListVolumes:   func(context.Context) ([]blessVolume, error) { return vols, nil },
+		ListParts:     func(context.Context) ([]lsblkDevice, error) { return stockParts, nil },
+		ReadSlotAStub: func() (*StubInfo, error) { return slotAStub, nil },
+		ReadStub:      func(context.Context, string) (*StubInfo, error) { return slotBStub, nil },
+	}
+	if _, err := SetupAB(context.Background(), opts); err == nil || !strings.Contains(err.Error(), "not isolated") {
+		t.Fatalf("expected SetupAB to refuse non-isolated Slot A, got %v", err)
+	}
+	if _, err := os.Stat(cfgPath); !os.IsNotExist(err) {
+		t.Fatalf("SetupAB must not write %s when Slot A is not isolated", cfgPath)
+	}
+
+	// Isolate Slot A and verify SetupAB succeeds and writes ab.json.
+	_ = os.WriteFile(filepath.Join(root, "etc/fstab"), []byte("UUID="+slotADefaultESPUUID+" /boot/efi vfat defaults 0 2\nUUID="+slotADefaultBootUUID+" /boot ext4 defaults 0 2\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "etc/mkinitcpio.conf.d/99-slot-a-isolate.conf"), []byte(slotAIsolateMkinitcpioBody), 0o644)
+	isolatedParts := append([]lsblkDevice{
+		{Path: "/dev/nvme0n1p4", PartUUID: "63790b5b-1c39-48a8-912b-374ae2e64363", PartType: gptTypeEFI, UUID: slotADefaultESPUUID, MountPoints: []string{"/boot/efi"}},
+		{Path: "/dev/nvme0n1p5", PartUUID: "130c7982-c646-4df9-b315-59e8bf29f9ba", PartType: gptTypeLinux, UUID: slotADefaultBootUUID, MountPoints: []string{"/boot"}},
+		{Path: "/dev/nvme0n1p6", PartUUID: "3ba3516d-9f6c-41d4-a90f-ac512b84495f", PartType: gptTypeLinux, UUID: "eb034d46-2ea7-40e4-8917-770ab150ed21", MountPoints: []string{"/"}},
+	}, slotBParts...)
+	opts.ListParts = func(context.Context) ([]lsblkDevice, error) { return isolatedParts, nil }
+	cfg, err := SetupAB(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("SetupAB with isolated Slot A failed: %v", err)
+	}
+	if cfg.DeviceClass != "j815ap" || cfg.Stage1Mode != Stage1ModeMachO {
+		t.Fatalf("unexpected ABConfig: %+v", cfg)
+	}
+}
+
+func TestAgentImageFlashRefusesVolunteer(t *testing.T) {
+	cmd := api.Command{
+		ID:    "c1",
+		JobID: "j1",
+		Kind:  api.CmdImageFlash,
+		Args:  json.RawMessage(`{"run_id":"ab-j1","source":{"channel":"edge"}}`),
+	}
+	for _, tc := range []struct {
+		name string
+		cfg  *Config
+		kind string
+	}{
+		{name: "config enrollment volunteer", cfg: &Config{Enrollment: api.AgentEnrollment{Enrollment: api.Enrollment{Kind: api.KindVolunteer}}}},
+		{name: "runtime kind volunteer", cfg: &Config{}, kind: api.KindVolunteer},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sim := NewSim(t.TempDir())
+			a := New(tc.cfg, sim, nil)
+			if tc.kind != "" {
+				a.kind = tc.kind
+			}
+			_, aa, err := a.imageFlash(context.Background(), cmd, nil)
+			if err == nil || !strings.Contains(err.Error(), "Volunteer") {
+				t.Fatalf("expected Volunteer refusal, got err=%v", err)
+			}
+			if !errors.Is(err, errStageUnchanged) {
+				t.Fatalf("expected errStageUnchanged, got %T (%v)", err, err)
+			}
+			if aa != nil {
+				t.Fatalf("expected nil afterAck on refusal, got %+v", aa)
+			}
+		})
 	}
 }

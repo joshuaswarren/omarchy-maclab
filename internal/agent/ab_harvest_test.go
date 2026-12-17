@@ -44,8 +44,8 @@ func TestABHarvesterScenarios(t *testing.T) {
 				return false, "", nil
 			},
 			Mount: func(ctx context.Context, opts, dev, target string) error {
-				if opts != "ro,nologreplay,subvol=@log" {
-					t.Errorf("mount opts = %q, want ro,nologreplay,subvol=@log", opts)
+				if opts != "ro,subvol=@log" {
+					t.Errorf("mount opts = %q, want ro,subvol=@log", opts)
 				}
 				return copyDirTree(logRoot, target)
 			},
@@ -225,24 +225,78 @@ func TestABHarvesterScenarios(t *testing.T) {
 		}
 	})
 
-	t.Run("harvest surfaces copy errors instead of discarding them", func(t *testing.T) {
+	t.Run("harvest copy I/O error returns error for infra_error classification", func(t *testing.T) {
 		logRoot := t.TempDir()
 		_ = os.MkdirAll(filepath.Join(logRoot, "maclab-ab"), 0o755)
 		want, _ := json.Marshal(api.ImageHarvestResult{RunID: "ab-expected", ReachedSlotB: true, FirstBootDone: true})
 		_ = os.WriteFile(filepath.Join(logRoot, "maclab-ab/result.json"), want, 0o644)
 		_ = os.WriteFile(filepath.Join(logRoot, "maclab-ab/data.txt"), []byte("hello"), 0o644)
 
-		// Pre-create a directory at outDir/data.txt so copying regular file data.txt fails.
+		// Pre-create a directory at outDir/data.txt so copying regular file data.txt fails with an I/O error.
 		outDir := filepath.Join(t.TempDir(), "harvested")
 		_ = os.MkdirAll(filepath.Join(outDir, "data.txt"), 0o755)
 
+		h := setupHarvester(t, logRoot, "", false)
+		_, err := h.Harvest(context.Background(), "ab-expected", outDir)
+		if err == nil || !strings.Contains(err.Error(), "harvest copy error") {
+			t.Fatalf("expected Harvest to return copy error, got err=%v", err)
+		}
+	})
+
+	t.Run("symlinked result.json is refused and never followed", func(t *testing.T) {
+		outside := t.TempDir()
+		outsideResult := filepath.Join(outside, "result.json")
+		validJSON, _ := json.Marshal(api.ImageHarvestResult{
+			RunID:         "ab-expected",
+			ReachedSlotB:  true,
+			FirstBootDone: true,
+			BootCheckOK:   true,
+		})
+		_ = os.WriteFile(outsideResult, validJSON, 0o644)
+
+		logRoot := t.TempDir()
+		_ = os.MkdirAll(filepath.Join(logRoot, "maclab-ab"), 0o755)
+		if err := os.Symlink(outsideResult, filepath.Join(logRoot, "maclab-ab/result.json")); err != nil {
+			t.Fatal(err)
+		}
+
+		outDir := filepath.Join(t.TempDir(), "harvested")
 		h := setupHarvester(t, logRoot, "", false)
 		got, err := h.Harvest(context.Background(), "ab-expected", outDir)
 		if err != nil {
 			t.Fatalf("Harvest: %v", err)
 		}
-		if !strings.Contains(got.Error, "harvest copy error") {
-			t.Fatalf("expected harvest copy error to be surfaced, got %+v", got)
+		if got.ReachedSlotB || !strings.Contains(got.Error, "not a regular file") {
+			t.Fatalf("expected symlinked result.json refusal with ReachedSlotB=false, got %+v", got)
+		}
+		if _, err := os.Lstat(filepath.Join(outDir, "result.json")); !os.IsNotExist(err) {
+			t.Errorf("symlinked result.json must not be copied into outDir (err=%v)", err)
+		}
+	})
+
+	t.Run("oversized result.json exceeds cap and is refused", func(t *testing.T) {
+		logRoot := t.TempDir()
+		_ = os.MkdirAll(filepath.Join(logRoot, "maclab-ab"), 0o755)
+		validJSON, _ := json.Marshal(api.ImageHarvestResult{
+			RunID:         "ab-expected",
+			ReachedSlotB:  true,
+			FirstBootDone: true,
+			BootCheckOK:   true,
+		})
+		// Pad with leading spaces so it would still be valid JSON if the size cap were removed.
+		pad := strings.Repeat(" ", maxHarvestResultBytes+1-len(validJSON))
+		if err := os.WriteFile(filepath.Join(logRoot, "maclab-ab/result.json"), append([]byte(pad), validJSON...), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		outDir := filepath.Join(t.TempDir(), "harvested")
+		h := setupHarvester(t, logRoot, "", false)
+		got, err := h.Harvest(context.Background(), "ab-expected", outDir)
+		if err != nil {
+			t.Fatalf("Harvest: %v", err)
+		}
+		if got.ReachedSlotB || !strings.Contains(got.Error, "exceeds") {
+			t.Fatalf("expected oversized result.json refusal with ReachedSlotB=false, got %+v", got)
 		}
 	})
 }

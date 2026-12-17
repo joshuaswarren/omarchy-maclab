@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -24,6 +25,8 @@ const (
 	maxHarvestTotalBytes     = 128 << 20 // 128 MiB cap across all copied @log/maclab-ab/ files
 	maxHarvestFiles          = 500       // max files copied from @log/maclab-ab/
 )
+
+var errNotRegularFile = errors.New("not a regular file")
 
 // ABHarvester mounts Slot B's `@log` subvolume read-only from Slot A and
 // collects the offline run's structured result, test outputs, screenshots,
@@ -168,9 +171,10 @@ func (h *ABHarvester) Harvest(ctx context.Context, wantRunID, outDir string) (*a
 		return nil, err
 	}
 
-	// Use nologreplay so mounting btrfs read-only never replays a dirty log tree
-	// or writes anything to Slot B's partition.
-	if err := h.mount(ctx, "ro,nologreplay,subvol=@log", h.partDev(cfg.RootPartUUID), mnt); err != nil {
+	// Mount read-only without nologreplay so btrfs replays any dirty log tree
+	// on disposable Slot B and preserves the last ~30s of journal after a crash
+	// or OOB hard reset.
+	if err := h.mount(ctx, "ro,subvol=@log", h.partDev(cfg.RootPartUUID), mnt); err != nil {
 		_ = os.Remove(mnt)
 		return nil, fmt.Errorf("mount Slot B @log read-only: %w", err)
 	}
@@ -236,20 +240,23 @@ func (h *ABHarvester) Harvest(ctx context.Context, wantRunID, outDir string) (*a
 
 	// 3. Copy bounded regular files only from @log/maclab-ab/ into outDir (never copy
 	//    symlinks, which uploadDir would otherwise follow on Slot A).
-	var copyWarnings []string
+	var copyErrs []string
 	if outDir != "" {
 		if abDirOK {
 			if cerr := copyRegularDirTreeCapped(abDir, outDir, h.maxFileBytes(), h.maxTotalBytes(), h.maxFiles()); cerr != nil {
-				copyWarnings = append(copyWarnings, fmt.Sprintf("copy @log/maclab-ab: %v", cerr))
+				copyErrs = append(copyErrs, fmt.Sprintf("copy @log/maclab-ab: %v", cerr))
 			}
 		}
 		// Copy omarchy-mac-first-boot.log if it is a regular file (bounded, never follow symlinks).
 		fbLog := filepath.Join(mnt, "omarchy-mac-first-boot.log")
 		fbLimit := min(maxHarvestFirstBootBytes, h.maxFileBytes())
 		if _, cerr := copyRegularFileCapped(fbLog, filepath.Join(outDir, "omarchy-mac-first-boot.log"), fbLimit); cerr != nil && !os.IsNotExist(cerr) {
-			// Ignore expected non-regular refusal only for symlinks? Surface non-ENOENT errors clearly in logs.
-			if h.Log != nil {
-				h.Log("warning: harvest omarchy-mac-first-boot.log: %v", cerr)
+			if errors.Is(cerr, errNotRegularFile) {
+				if h.Log != nil {
+					h.Log("warning: skipping non-regular omarchy-mac-first-boot.log: %v", cerr)
+				}
+			} else {
+				copyErrs = append(copyErrs, fmt.Sprintf("copy omarchy-mac-first-boot.log: %v", cerr))
 			}
 		}
 	}
@@ -265,20 +272,18 @@ func (h *ABHarvester) Harvest(ctx context.Context, wantRunID, outDir string) (*a
 				}
 				if outDir != "" {
 					if werr := os.WriteFile(filepath.Join(outDir, "slotb-journal.txt"), jout, 0o644); werr != nil {
-						copyWarnings = append(copyWarnings, fmt.Sprintf("write slotb-journal.txt: %v", werr))
+						copyErrs = append(copyErrs, fmt.Sprintf("write slotb-journal.txt: %v", werr))
 					}
 				}
 			}
 		}
 	}
-	if len(copyWarnings) > 0 {
-		msg := strings.Join(copyWarnings, "; ")
+	if len(copyErrs) > 0 {
+		msg := strings.Join(copyErrs, "; ")
 		if h.Log != nil {
-			h.Log("warning: harvest copy errors: %s", msg)
+			h.Log("error: harvest copy errors: %s", msg)
 		}
-		if res.Error == "" {
-			res.Error = "harvest copy error: " + msg
-		}
+		return nil, fmt.Errorf("harvest copy error: %s", msg)
 	}
 
 	if !res.ReachedSlotB && res.Error == "" {
@@ -360,7 +365,7 @@ func copyRegularFileCapped(src, dst string, limit int64) (int64, error) {
 		return 0, err
 	}
 	if st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() {
-		return 0, fmt.Errorf("%s is not a regular file", filepath.Base(src))
+		return 0, fmt.Errorf("%s is %w", filepath.Base(src), errNotRegularFile)
 	}
 	in, err := os.Open(src)
 	if err != nil {

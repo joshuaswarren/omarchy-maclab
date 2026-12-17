@@ -26,6 +26,7 @@ func runImageCommand(ctx context.Context, c *client.Client, args []string) error
 	wdOpen := fs.Int("watchdog-open-timeout", 0, "watchdog.open_timeout seconds appended to Slot B limine.conf (default 180)")
 	scriptTimeout := fs.Duration("script-timeout", 0, "time each --script/--gui-script test may run (default 5m, at most 4h)")
 	forceStub := fs.Bool("force-stub", false, "bypass Slot B stub supported_fw check (for bring-up hardware)")
+	allowUnlisted := fs.Bool("allow-unlisted-model", false, "allow an unlisted Mac to use a signed catalog when every enabled model shares one payload digest")
 	allowNoOOB := fs.Bool("allow-no-oob", false, "allow flashing an uncabled Lab-owned Mac without an oobd Sighting (pre-apple_wdt hangs need a manual power cycle)")
 	copyWiFi := fs.Bool("copy-wifi", false, "copy NetworkManager Wi-Fi profiles (never labd secrets) to Slot B")
 	noGUI := fs.Bool("no-gui", false, "skip disposable GUI user provisioning and desktop session wait on Slot B")
@@ -74,6 +75,7 @@ func runImageCommand(ctx context.Context, c *client.Client, args []string) error
 			RunDeadlineSec:         *deadline,
 			WatchdogOpenTimeoutSec: *wdOpen,
 			ForceStub:              *forceStub,
+			AllowUnlistedModel:     *allowUnlisted,
 			AllowNoOOB:             *allowNoOOB,
 			CopyWiFi:               *copyWiFi,
 			NoGUI:                  *noGUI,

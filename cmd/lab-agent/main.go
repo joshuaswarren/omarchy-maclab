@@ -68,7 +68,7 @@ const usage = `lab-agent: the Mac side of Omarchy Mac Lab
   sudo lab-agent ab-setup [--esp-partuuid UUID] [--boot-partuuid UUID] [--root-partuuid UUID] [--slot-b-index N]
                                   discover and pin Slot B partitions and stub binding in /etc/maclab/ab.json
   sudo lab-agent ab-flash [--channel stable|rc|edge | --url URL --sha256 HEX | --zip PATH] [--lane L]
-        [--test NAME] [--gui-test NAME] [--no-gui] [--copy-wifi] [--force-stub] [--no-reboot]
+        [--test NAME] [--gui-test NAME] [--no-gui] [--copy-wifi] [--force-stub] [--allow-unlisted-model] [--no-reboot]
                                   flash Slot B with an Omarchy OS image, stage the offline test overlay, arm
                                   asahi-bless --next, and reboot into Slot B
   sudo lab-agent ab-harvest [--run-id ID] [--out DIR] [--json]
@@ -274,6 +274,7 @@ func main() {
 		noGUI := fs.Bool("no-gui", false, "skip disposable GUI user provisioning and desktop session wait")
 		copyWiFi := fs.Bool("copy-wifi", false, "copy NetworkManager Wi-Fi profiles (never labd secrets) to Slot B")
 		forceStub := fs.Bool("force-stub", false, "bypass Slot B stub supported_fw compatibility check (bring-up hardware)")
+		allowUnlisted := fs.Bool("allow-unlisted-model", false, "allow an unlisted Mac to use a signed catalog when every enabled model shares one payload digest")
 		deadline := fs.Int("deadline", 900, "hard safety ceiling in seconds before Slot B forces reboot")
 		wdOpen := fs.Int("watchdog-open-timeout", 180, "watchdog.open_timeout seconds appended to Slot B limine.conf")
 		noReboot := fs.Bool("no-reboot", false, "arm asahi-bless --next without rebooting immediately")
@@ -310,6 +311,7 @@ func main() {
 			RunDeadlineSec:         *deadline,
 			WatchdogOpenTimeoutSec: *wdOpen,
 			ForceStub:              *forceStub,
+			AllowUnlistedModel:     *allowUnlisted,
 			CopyWiFi:               *copyWiFi,
 			NoGUI:                  *noGUI,
 		}, nil)

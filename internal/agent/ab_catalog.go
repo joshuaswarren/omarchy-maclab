@@ -122,20 +122,41 @@ func VerifyCatalogEnvelope(data []byte, pubKey ed25519.PublicKey) (*SignedCatalo
 }
 
 // SelectCatalogModel picks the enabled catalog entry matching deviceID (e.g.
-// "apple,j815"). It never silently substitutes another model's entry; unlisted
-// bring-up hardware must specify an explicit --image-url + --sha256 or --image-file.
-func SelectCatalogModel(cat *SignedCatalog, deviceID string) (*CatalogModel, error) {
+// "apple,j815"). It never silently substitutes another model's entry.
+// When allowUnlisted is true and deviceID is not listed, it falls back to an
+// enabled entry ONLY when every enabled entry in the catalog shares the exact
+// same non-empty PayloadDigest, returning fallback=true and the entry used.
+func SelectCatalogModel(cat *SignedCatalog, deviceID string, allowUnlisted bool) (model *CatalogModel, fallback bool, err error) {
 	want := strings.ToLower(strings.TrimSpace(deviceID))
+	var enabled []*CatalogModel
 	for i := range cat.Models {
 		m := &cat.Models[i]
 		if !strings.EqualFold(m.Status, "enabled") {
 			continue
 		}
 		if strings.EqualFold(m.DeviceIdentifier, want) {
-			return m, nil
+			return m, false, nil
+		}
+		enabled = append(enabled, m)
+	}
+	if !allowUnlisted {
+		return nil, false, fmt.Errorf("device %q is not enabled in %s catalog (pass --allow-unlisted-model when all enabled catalog entries share one payload, or pass --image-url + --sha256 / --image-file explicitly)", deviceID, cat.Channel)
+	}
+	if len(enabled) == 0 {
+		return nil, false, fmt.Errorf("device %q is not enabled in %s catalog and catalog has no enabled models", deviceID, cat.Channel)
+	}
+	firstDigest := trimSHA256Prefix(enabled[0].PayloadDigest)
+	if !reSHA256.MatchString(firstDigest) {
+		return nil, false, fmt.Errorf("catalog entry %q has invalid payloadDigest %q", enabled[0].DeviceIdentifier, enabled[0].PayloadDigest)
+	}
+	for _, m := range enabled[1:] {
+		d := trimSHA256Prefix(m.PayloadDigest)
+		if d != firstDigest {
+			return nil, false, fmt.Errorf("device %q is not enabled in %s catalog and --allow-unlisted-model refused: enabled catalog entries do not share one payloadDigest (%s=%s, %s=%s)",
+				deviceID, cat.Channel, enabled[0].DeviceIdentifier, firstDigest, m.DeviceIdentifier, d)
 		}
 	}
-	return nil, fmt.Errorf("device %q is not enabled in %s catalog (pass --image-url + --sha256 or --image-file explicitly for bring-up hardware)", deviceID, cat.Channel)
+	return enabled[0], true, nil
 }
 
 type installerDataDoc struct {
@@ -168,6 +189,8 @@ type ResolvedImage struct {
 	SHA256           string
 	Lane             string
 	EvidenceRevision string
+	CatalogModel     string
+	CatalogFallback  bool
 	SupportedFW      []string
 }
 
@@ -221,7 +244,7 @@ func trimSHA256Prefix(digest string) string {
 }
 
 // Resolve ensures the requested ImageSource is present on disk and SHA-256 verified.
-func (c *ImageCache) Resolve(ctx context.Context, src api.ImageSource, deviceID string, fetch Fetcher) (*ResolvedImage, error) {
+func (c *ImageCache) Resolve(ctx context.Context, src api.ImageSource, deviceID string, allowUnlisted bool, fetch Fetcher) (*ResolvedImage, error) {
 	if err := src.Validate(true); err != nil {
 		return nil, err
 	}
@@ -275,7 +298,8 @@ func (c *ImageCache) Resolve(ctx context.Context, src api.ImageSource, deviceID 
 		}, nil
 	}
 
-	var payloadURL, payloadSHA, metaURL, metaSHA, evidenceRev string
+	var payloadURL, payloadSHA, metaURL, metaSHA, evidenceRev, catalogModel string
+	var catalogFallback bool
 
 	if src.Channel != "" {
 		urls := DefaultCatalogURLs(src.Channel)
@@ -286,10 +310,12 @@ func (c *ImageCache) Resolve(ctx context.Context, src api.ImageSource, deviceID 
 		if err != nil {
 			return nil, err
 		}
-		model, err := SelectCatalogModel(cat, deviceID)
+		model, fallback, err := SelectCatalogModel(cat, deviceID, allowUnlisted)
 		if err != nil {
 			return nil, err
 		}
+		catalogModel = model.DeviceIdentifier
+		catalogFallback = fallback
 		payloadURL = model.PayloadArtifact.SourceURL
 		payloadSHA = trimSHA256Prefix(model.PayloadDigest)
 		metaURL = model.MetadataArtifact.SourceURL
@@ -323,6 +349,8 @@ func (c *ImageCache) Resolve(ctx context.Context, src api.ImageSource, deviceID 
 		SHA256:           payloadSHA,
 		Lane:             lane,
 		EvidenceRevision: evidenceRev,
+		CatalogModel:     catalogModel,
+		CatalogFallback:  catalogFallback,
 		SupportedFW:      supportedFW,
 	}, nil
 }

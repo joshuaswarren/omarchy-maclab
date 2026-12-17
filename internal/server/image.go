@@ -110,6 +110,7 @@ func (r *jobRun) imageRun(ctx context.Context) (string, string) {
 		RunDeadlineSec:         deadlineSec,
 		WatchdogOpenTimeoutSec: im.WatchdogOpenTimeoutSec,
 		ForceStub:              im.ForceStub,
+		AllowUnlistedModel:     im.AllowUnlistedModel,
 		CopyWiFi:               im.CopyWiFi,
 		NoGUI:                  im.NoGUI,
 	}
@@ -135,6 +136,11 @@ func (r *jobRun) imageRun(ctx context.Context) (string, string) {
 	r.s.updateJob(j, func(j *api.Job) {
 		j.Result.Image = &api.ImageResult{Flash: &flashRes}
 	})
+	if flashRes.CatalogFallback {
+		r.ev("A/B image: device unlisted in %s catalog; using unified payload from catalog entry %s (--allow-unlisted-model)", im.Source.Channel, flashRes.CatalogModel)
+	} else if flashRes.CatalogModel != "" {
+		r.ev("A/B image: resolved %s catalog entry %s", im.Source.Channel, flashRes.CatalogModel)
+	}
 	if flashRes.StubWarning != "" {
 		r.ev("A/B image: %s", flashRes.StubWarning)
 	}
