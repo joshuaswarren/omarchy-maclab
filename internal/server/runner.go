@@ -124,7 +124,7 @@ func (s *Server) deviceLoop(v *dev) {
 			// it; and one under way keeps lab agent-update off (cleaning).
 			// One whose result labd stopped waiting for may still run there:
 			// it holds cleaning until the agent says it ended (heartbeat).
-			need := !v.cleanupAway && (v.dirty || v.d.PendingCandidateJob != "") && !v.termsWait && v.updating == nil && v.aliveLocked() && (v.d.State == api.StateReady || v.d.State == api.StateNew)
+			need := !v.cleanupAway && !v.flashAway && (v.dirty || v.d.PendingCandidateJob != "") && !v.termsWait && v.updating == nil && v.aliveLocked() && (v.d.State == api.StateReady || v.d.State == api.StateNew)
 			candJob := ""
 			if need {
 				candJob = v.d.PendingCandidateJob

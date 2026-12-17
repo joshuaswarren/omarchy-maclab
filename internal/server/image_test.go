@@ -376,8 +376,9 @@ func TestImageJobFailureModes(t *testing.T) {
 		gate := make(chan struct{})
 		started := make(chan struct{})
 		l.sim.SetImageBehavior(&agent.SimImageBehavior{
-			FlashGate:    gate,
-			FlashStarted: started,
+			FlashGate:       gate,
+			FlashStarted:    started,
+			IgnoreCtxCancel: true,
 		})
 		j, code, err := l.s.submit(imageTestMaintainer, api.JobSpec{
 			Device: l.name,
@@ -910,16 +911,19 @@ func TestImageJobFailureModes(t *testing.T) {
 		}
 	})
 
-	t.Run("canceled CmdImageFlash fences Mac until agent flash goroutine exits", func(t *testing.T) {
+	t.Run("canceled CmdImageFlash actively cancels agent flash and fences Mac until exit", func(t *testing.T) {
 		l := newLabWith(t, labConfig{oob: true})
 		l.baseline()
 		takeTestLease(t, l, imageTestMaintainer, "tester")
 
+		// Part A: when an older/busy flash ignores ctx cancel, v.flashAway still
+		// fences j2 until the flash goroutine actually exits.
 		gate1 := make(chan struct{})
 		started1 := make(chan struct{})
 		l.sim.SetImageBehavior(&agent.SimImageBehavior{
-			FlashGate:    gate1,
-			FlashStarted: started1,
+			FlashGate:       gate1,
+			FlashStarted:    started1,
+			IgnoreCtxCancel: true,
 		})
 		j1, code, err := l.s.submit(imageTestMaintainer, api.JobSpec{
 			Device: l.name,
@@ -938,7 +942,7 @@ func TestImageJobFailureModes(t *testing.T) {
 			t.Fatalf("j1 outcome = %s (%s), want canceled", done1.Outcome, done1.Summary)
 		}
 
-		// Queue a second job while j1's flash goroutine is still blocked on gate1:
+		// Queue j2 while j1's flash goroutine is still blocked on gate1:
 		// the Mac must stay fenced (v.flashAway) and NOT start j2 yet.
 		started2 := make(chan struct{})
 		l.sim.SetImageBehavior(&agent.SimImageBehavior{
@@ -963,6 +967,38 @@ func TestImageJobFailureModes(t *testing.T) {
 		done2 := l.wait(j2.ID, 15*time.Second)
 		if done2.Outcome != api.OutcomePass {
 			t.Fatalf("j2 outcome = %s (%s), want pass after fence clears", done2.Outcome, done2.Summary)
+		}
+
+		// Part B: with a ctx-honoring flash, CheckinResponse.Cancel actively cancels
+		// the running CmdImageFlash goroutine even if gate3 is never closed!
+		gate3 := make(chan struct{})
+		started3 := make(chan struct{})
+		canceled3 := make(chan struct{})
+		l.sim.SetImageBehavior(&agent.SimImageBehavior{
+			FlashGate:     gate3,
+			FlashStarted:  started3,
+			FlashCanceled: canceled3,
+		})
+		j3, code, err := l.s.submit(imageTestMaintainer, api.JobSpec{
+			Device: l.name,
+			Holder: "tester",
+			Image:  &api.ImageJobSpec{Source: api.ImageSource{Channel: "edge"}},
+		}, "")
+		if err != nil {
+			t.Fatalf("submit j3 (%d): %v", code, err)
+		}
+		<-started3
+		if !l.s.cancelJob(j3.ID, "active cancel") {
+			t.Fatal("cancelJob(j3) returned false")
+		}
+		select {
+		case <-canceled3:
+		case <-time.After(5 * time.Second):
+			t.Fatal("agent CmdImageFlash ctx was not canceled by CheckinResponse.Cancel")
+		}
+		done3 := l.wait(j3.ID, 15*time.Second)
+		if done3.Outcome != api.OutcomeCanceled {
+			t.Fatalf("j3 outcome = %s (%s), want canceled", done3.Outcome, done3.Summary)
 		}
 	})
 }

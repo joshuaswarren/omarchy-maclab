@@ -17,6 +17,8 @@ type SimImageBehavior struct {
 	Unchanged       bool
 	FlashGate       chan struct{} // if non-nil, FlashImage blocks until closed or ctx canceled
 	FlashStarted    chan struct{} // if non-nil, closed when FlashImage enters
+	FlashCanceled   chan struct{} // if non-nil, closed if FlashImage sees ctx.Done()
+	IgnoreCtxCancel bool          // if true, FlashGate waits even after ctx.Done() (tests late-ack race)
 	ArmErr           error
 	ArmErrOnCall     int // if >0, return ArmErr only on this 1-based ArmImageNext call
 	CancelErr        error
@@ -139,10 +141,21 @@ func (s *Sim) FlashImage(ctx context.Context, job string, a api.ImageFlashArgs, 
 		}
 	}
 	if b != nil && b.FlashGate != nil {
-		select {
-		case <-b.FlashGate:
-		case <-ctx.Done():
-			return nil, ctx.Err()
+		if b.IgnoreCtxCancel {
+			<-b.FlashGate
+		} else {
+			select {
+			case <-b.FlashGate:
+			case <-ctx.Done():
+				if b.FlashCanceled != nil {
+					select {
+					case <-b.FlashCanceled:
+					default:
+						close(b.FlashCanceled)
+					}
+				}
+				return nil, ctx.Err()
+			}
 		}
 	}
 	if b != nil && b.FlashErr != nil {

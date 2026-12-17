@@ -680,44 +680,43 @@ func discoverSlotBPartitions(ctx context.Context, parts []lsblkDevice, slotAESP,
 	espIdx = espCandidates[0]
 	esp = strings.ToLower(parts[espIdx].PartUUID)
 	espDisk := strings.ToLower(strings.TrimSpace(parts[espIdx].PKName))
+	if espDisk == "" {
+		return "", "", "", nil, fmt.Errorf("Slot B ESP %s has unknown parent disk (PKNAME); pass --esp-partuuid, --boot-partuuid, and --root-partuuid explicitly", esp)
+	}
 
-	// Look for unmounted Linux Boot & Root partitions immediately following the
-	// Slot B ESP on the SAME parent disk (never cross onto USB or other disks).
-	var linuxAfter []lsblkDevice
-	for i := espIdx + 1; i < len(parts); i++ {
-		p := parts[i]
-		if espDisk != "" && !strings.EqualFold(strings.TrimSpace(p.PKName), espDisk) {
-			continue
-		}
-		pu := strings.ToLower(p.PartUUID)
-		if pu == slotAESP || pu == slotABoot || pu == slotARoot || partitionHasMount(p) {
-			continue
-		}
-		if strings.EqualFold(p.PartType, gptTypeLinux) {
-			linuxAfter = append(linuxAfter, p)
-		}
+	// Require the standard contiguous Asahi/Omarchy layout immediately following
+	// Slot B's ESP on the SAME parent disk: [ESP, Boot, Root]. Never skip over
+	// mounted, missing, or non-Linux partitions to grab an unrelated partition.
+	if espIdx+2 >= len(parts) {
+		return "", "", "", nil, fmt.Errorf("found Slot B ESP %s but expected contiguous Boot and Root partitions immediately after it on %s; pass --boot-partuuid and --root-partuuid", esp, espDisk)
 	}
-	if len(linuxAfter) < 2 {
-		return "", "", "", nil, fmt.Errorf("found Slot B ESP %s but fewer than 2 unmounted Linux partitions after it on the same disk; pass --boot-partuuid and --root-partuuid", esp)
+	pBoot, pRoot := parts[espIdx+1], parts[espIdx+2]
+	if !strings.EqualFold(strings.TrimSpace(pBoot.PKName), espDisk) || !strings.EqualFold(strings.TrimSpace(pRoot.PKName), espDisk) {
+		return "", "", "", nil, fmt.Errorf("partitions after Slot B ESP %s are not on the same disk (%s); pass --boot-partuuid and --root-partuuid", esp, espDisk)
 	}
-	// Pick Boot (~512 MiB..8 GiB, ext4 or OMARCHY_BOOT) and Root (>= 16 GiB, btrfs or OMARCHY_ROOT),
-	// refusing ambiguous layouts where more than one candidate matches on the same disk.
-	var bootCands, rootCands []string
-	for _, p := range linuxAfter {
-		pu := strings.ToLower(p.PartUUID)
-		isBoot := p.FSType == "ext4" || strings.EqualFold(p.Label, "OMARCHY_BOOT") || (p.Size >= 512<<20 && p.Size <= 8<<30)
-		isRoot := p.FSType == "btrfs" || strings.EqualFold(p.Label, "OMARCHY_ROOT") || p.Size >= 16<<30
-		if isBoot && !isRoot {
-			bootCands = append(bootCands, pu)
-		} else if isRoot && !isBoot {
-			rootCands = append(rootCands, pu)
+	bootPU := strings.ToLower(pBoot.PartUUID)
+	rootPU := strings.ToLower(pRoot.PartUUID)
+	for _, check := range []struct {
+		label string
+		p     lsblkDevice
+		pu    string
+	}{
+		{"Boot", pBoot, bootPU},
+		{"Root", pRoot, rootPU},
+	} {
+		if check.pu == slotAESP || check.pu == slotABoot || check.pu == slotARoot || partitionHasMount(check.p) {
+			return "", "", "", nil, fmt.Errorf("partition immediately after Slot B ESP %s (%s, %s) is mounted or belongs to Slot A; pass --boot-partuuid and --root-partuuid", esp, check.label, check.pu)
+		}
+		if !strings.EqualFold(check.p.PartType, gptTypeLinux) {
+			return "", "", "", nil, fmt.Errorf("partition immediately after Slot B ESP %s (%s, %s) has non-Linux GPT type %q; pass --boot-partuuid and --root-partuuid", esp, check.label, check.pu, check.p.PartType)
 		}
 	}
-	if len(bootCands) != 1 || len(rootCands) != 1 {
-		return "", "", "", nil, fmt.Errorf("could not uniquely identify Slot B Boot (%d candidates) and Root (%d candidates) after ESP %s; pass --boot-partuuid and --root-partuuid", len(bootCands), len(rootCands), esp)
+	isBoot := pBoot.FSType == "ext4" || strings.EqualFold(pBoot.Label, "OMARCHY_BOOT") || (pBoot.Size >= 512<<20 && pBoot.Size <= 8<<30)
+	isRoot := pRoot.FSType == "btrfs" || strings.EqualFold(pRoot.Label, "OMARCHY_ROOT") || pRoot.Size >= 16<<30
+	if !isBoot || !isRoot {
+		return "", "", "", nil, fmt.Errorf("partitions immediately after Slot B ESP %s do not match expected Boot (ext4/512MiB-8GiB) + Root (btrfs/>=16GiB) layout; pass --boot-partuuid and --root-partuuid", esp)
 	}
-	boot, root = bootCands[0], rootCands[0]
-	return esp, boot, root, stub, nil
+	return esp, bootPU, rootPU, stub, nil
 }
 
 func readStubInfoFromPartUUID(ctx context.Context, partUUID string) (*StubInfo, error) {

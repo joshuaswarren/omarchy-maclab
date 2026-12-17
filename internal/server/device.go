@@ -79,11 +79,12 @@ type dev struct {
 	// then holds until a check-in no longer lists it as running.
 	cleanupCmd  string
 	cleanupAway bool
-	// flashCmd/flashAway fence the Mac after a canceled or timed-out
+	// flashCmd/flashAway fence the Mac after a canceled, timed-out, or lost
 	// CmdImageFlash until a check-in confirms the agent's flash goroutine has
 	// exited (or the Mac rebooted), preventing concurrent Slot B writes.
-	flashCmd  string
-	flashAway bool
+	flashCmd        string
+	flashAway       bool
+	flashCancelSent bool
 	// cleanupWait is how long labd waits for the idle clean-up's result; 0
 	// is two minutes. Only a test sets it, under mu.
 	cleanupWait time.Duration
@@ -620,7 +621,7 @@ func (v *dev) heartbeat(ci api.Checkin) {
 	}
 	if v.flashAway && (rebooted || !running[v.flashCmd]) {
 		// The agent says the forgotten A/B flash has ended (or the Mac rebooted).
-		v.flashAway, v.flashCmd = false, ""
+		v.flashAway, v.flashCmd, v.flashCancelSent = false, "", false
 	}
 	for id, at := range v.inflight {
 		if !running[id] && now.Sub(at) > 15*time.Second {
@@ -651,6 +652,10 @@ func (v *dev) deliver(bootID string) api.CheckinResponse {
 	}
 	if bootID != v.d.BootID {
 		return resp
+	}
+	if v.flashAway && v.flashCmd != "" {
+		resp.Cancel = []string{v.flashCmd}
+		v.flashCancelSent = true
 	}
 	now := v.s.now()
 	v.d.LastSeen = now
@@ -1104,9 +1109,10 @@ func (v *dev) callWhile(ctx context.Context, boot, kind, job string, args any, t
 		if lost || timedOut {
 			// in the same hold of mu: a result reported from now on is
 			// answered forgotten, never taken and then dropped
-			if timedOut && kind == api.CmdImageFlash {
+			if kind == api.CmdImageFlash && (timedOut || (lost && v.d.BootID == boot)) {
 				if _, inflight := v.inflight[id]; inflight {
-					v.flashAway, v.flashCmd = true, id
+					v.flashAway, v.flashCmd, v.flashCancelSent = true, id, false
+					v.bump()
 				}
 			}
 			v.forgetLocked(id)
@@ -1133,7 +1139,8 @@ func (v *dev) callWhile(ctx context.Context, boot, kind, job string, args any, t
 			v.mu.Lock()
 			if kind == api.CmdImageFlash {
 				if _, inflight := v.inflight[id]; inflight {
-					v.flashAway, v.flashCmd = true, id
+					v.flashAway, v.flashCmd, v.flashCancelSent = true, id, false
+					v.bump()
 				}
 			}
 			v.forgetLocked(id)

@@ -774,6 +774,46 @@ func TestABFlasherSafetyRefusalsLeaveDiskUntouched(t *testing.T) {
 		}
 	})
 
+	t.Run("overlay fetch never follows pre-existing .part symlink inside Slot B @", func(t *testing.T) {
+		outsideFile := filepath.Join(t.TempDir(), "slot-a-secret.json")
+		_ = os.WriteFile(outsideFile, []byte("secret-intact"), 0o600)
+
+		slotBRoot := t.TempDir()
+		inputsDir := filepath.Join(slotBRoot, "var/lib/maclab-ab/inputs")
+		_ = os.MkdirAll(inputsDir, 0o700)
+		sha := strings.Repeat("a", 64)
+		// Plant a symlink at <sha>.part inside Slot B inputs dir (where Agent.fetch writes).
+		if err := os.Symlink(outsideFile, filepath.Join(inputsDir, sha+".part")); err != nil {
+			t.Fatal(err)
+		}
+		selfBin := filepath.Join(t.TempDir(), "lab-agent")
+		_ = os.WriteFile(selfBin, []byte("bin"), 0o755)
+		fakeFetch := func(ctx context.Context, gotSHA, dst string) error {
+			// Mirror Agent.fetch writing dst+".part" then renaming to dst.
+			part := dst + ".part"
+			if err := os.WriteFile(part, []byte("fetched-script"), 0o600); err != nil {
+				return err
+			}
+			return os.Rename(part, dst)
+		}
+		if err := InjectSlotBOverlay(context.Background(), slotBRoot, OverlayOptions{
+			SelfBinary: selfBin,
+			Fetch:      fakeFetch,
+			Spec: ABRunSpec{
+				RunID: "ab-part-sym",
+				Tests: []api.TestSpec{{Name: "s", Script: sha}},
+			},
+		}); err != nil {
+			t.Fatalf("InjectSlotBOverlay: %v", err)
+		}
+		if b, _ := os.ReadFile(outsideFile); string(b) != "secret-intact" {
+			t.Fatalf("Slot A file was modified through .part symlink: %q", string(b))
+		}
+		if b, _ := os.ReadFile(filepath.Join(inputsDir, sha)); string(b) != "fetched-script" {
+			t.Fatalf("staged script mismatch: %q", string(b))
+		}
+	})
+
 	t.Run("Flash refuses unsupported omarchy-m-test builtin before writing", func(t *testing.T) {
 		env := newFakeABEnv(t, "26.6.2")
 		_, err := env.flasher().Flash(context.Background(), "j-omt", api.ImageFlashArgs{

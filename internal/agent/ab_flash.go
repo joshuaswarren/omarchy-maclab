@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/omacom/omarchy-maclab/internal/agent/tests/bench"
@@ -943,11 +944,8 @@ func InjectSlotBOverlay(ctx context.Context, slotBRoot string, o OverlayOptions)
 	if err != nil {
 		return fmt.Errorf("stage lab-agent binary: %w", err)
 	}
-	if err := copyFile(o.SelfBinary, binDst); err != nil {
+	if err := copyFileNoFollow(o.SelfBinary, binDst, 0o755); err != nil {
 		return fmt.Errorf("stage lab-agent binary: %w", err)
-	}
-	if err := os.Chmod(binDst, 0o755); err != nil {
-		return err
 	}
 
 	// 3. Stage custom test scripts & payloads into /var/lib/maclab-ab/inputs/<sha256>
@@ -1018,10 +1016,7 @@ func InjectSlotBOverlay(ctx context.Context, slotBRoot string, o OverlayOptions)
 					continue
 				}
 				dstFile := filepath.Join(dstDir, e.Name())
-				if st, serr := os.Lstat(dstFile); serr == nil && st.Mode()&os.ModeSymlink != 0 {
-					return fmt.Errorf("refusing symlink target %s inside Slot B @", dstFile)
-				}
-				if err := os.WriteFile(dstFile, raw, 0o600); err != nil {
+				if err := writeFileNoFollow(dstFile, raw, 0o600); err != nil {
 					return fmt.Errorf("copy Wi-Fi profile %s: %w", e.Name(), err)
 				}
 			}
@@ -1037,7 +1032,7 @@ func InjectSlotBOverlay(ctx context.Context, slotBRoot string, o OverlayOptions)
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(specPath, append(specBytes, '\n'), 0o644); err != nil {
+	if err := writeFileNoFollow(specPath, append(specBytes, '\n'), 0o644); err != nil {
 		return err
 	}
 
@@ -1119,10 +1114,13 @@ WantedBy=graphical.target
 		if err != nil {
 			return fmt.Errorf("resolve %s: %w", name, err)
 		}
-		if err := os.WriteFile(unitPath, []byte(u.body), 0o644); err != nil {
+		if err := writeFileNoFollow(unitPath, []byte(u.body), 0o644); err != nil {
 			return fmt.Errorf("write %s: %w", name, err)
 		}
 		linkPath := filepath.Join(u.wants, name)
+		if st, serr := os.Lstat(linkPath); serr == nil && st.IsDir() {
+			return fmt.Errorf("unexpected directory at %s inside Slot B @", linkPath)
+		}
 		_ = os.Remove(linkPath)
 		if err := os.Symlink("../"+name, linkPath); err != nil {
 			return fmt.Errorf("enable %s: %w", name, err)
@@ -1138,6 +1136,51 @@ func refuseSymlinkTarget(dst string) error {
 	return nil
 }
 
+// writeFileNoFollow writes data to dst without following a symlink at dst
+// (enforced atomically by O_NOFOLLOW as well as Lstat).
+func writeFileNoFollow(dst string, data []byte, perm os.FileMode) error {
+	if err := refuseSymlinkTarget(dst); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, perm)
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write(data)
+	cerr := f.Close()
+	if werr != nil {
+		return werr
+	}
+	return cerr
+}
+
+// copyFileNoFollow copies regular file src into dst without following a symlink
+// at dst (enforced atomically by O_NOFOLLOW).
+func copyFileNoFollow(src, dst string, perm os.FileMode) error {
+	if err := refuseSymlinkTarget(dst); err != nil {
+		return err
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, perm)
+	if err != nil {
+		return err
+	}
+	_, cerr := io.Copy(out, in)
+	cherr := out.Chmod(perm)
+	clerr := out.Close()
+	if cerr != nil {
+		return cerr
+	}
+	if cherr != nil {
+		return cherr
+	}
+	return clerr
+}
+
 func stageOfflineInput(ctx context.Context, ref, inputsDst string, allowLocal bool, fetch Fetcher) (string, error) {
 	if reSHA256.MatchString(ref) {
 		dst := filepath.Join(inputsDst, ref)
@@ -1150,7 +1193,18 @@ func stageOfflineInput(ctx context.Context, ref, inputsDst string, allowLocal bo
 		if fetch == nil {
 			return "", fmt.Errorf("cannot fetch input %s without a labd Fetcher", ref)
 		}
-		if err := fetch(ctx, ref, dst); err != nil {
+		// Fetch into a private Slot A temp directory first so fetch's .part file
+		// can never follow a pre-existing symlink inside untrusted Slot B @.
+		tmpDir, err := os.MkdirTemp("", "maclab-ab-fetch-")
+		if err != nil {
+			return "", err
+		}
+		defer os.RemoveAll(tmpDir)
+		tmpFile := filepath.Join(tmpDir, ref)
+		if err := fetch(ctx, ref, tmpFile); err != nil {
+			return "", err
+		}
+		if err := copyFileNoFollow(tmpFile, dst, 0o600); err != nil {
 			return "", err
 		}
 		return ref, nil
@@ -1167,10 +1221,7 @@ func stageOfflineInput(ctx context.Context, ref, inputsDst string, allowLocal bo
 		return "", err
 	}
 	dst := filepath.Join(inputsDst, sha)
-	if err := refuseSymlinkTarget(dst); err != nil {
-		return "", err
-	}
-	if err := copyFile(ref, dst); err != nil {
+	if err := copyFileNoFollow(ref, dst, 0o600); err != nil {
 		return "", err
 	}
 	return sha, nil
@@ -1219,13 +1270,7 @@ func stageBenchFilesForSlotB(ctx context.Context, t api.TestSpec, hostCache, slo
 			}
 		}
 		dst := filepath.Join(slotBCache, bf.SHA256)
-		if err := refuseSymlinkTarget(dst); err != nil {
-			return err
-		}
-		if err := copyFile(src, dst); err != nil {
-			return err
-		}
-		if err := os.Chmod(dst, 0o644); err != nil {
+		if err := copyFileNoFollow(src, dst, 0o644); err != nil {
 			return err
 		}
 	}

@@ -245,6 +245,8 @@ func (v *dev) notUpdatableLocked(signed bool) string {
 		return fmt.Sprintf("%s is not idle: a Proving reset of it is under way. lab agent-update waits for no job and no Lease", d.Name)
 	case v.cleaning:
 		return fmt.Sprintf("%s is not idle: the lab is removing leftover lab kernels from it. lab agent-update waits for no job and no Lease", d.Name)
+	case v.flashAway:
+		return fmt.Sprintf("%s is not idle: a previous A/B image flash is still finishing on it. lab agent-update waits for no job and no Lease", d.Name)
 	case len(v.queue)+len(v.parked) > 0:
 		return fmt.Sprintf("%s is not idle: a job waits for it. lab agent-update waits for no job and no Lease", d.Name)
 	case v.perfClaim != "":

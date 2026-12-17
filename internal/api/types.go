@@ -619,6 +619,7 @@ type Published struct {
 
 type CheckinResponse struct {
 	Commands   []Command `json:"commands,omitempty"`
+	Cancel     []string  `json:"cancel,omitempty"`
 	IntervalMS int       `json:"interval_ms"`
 	// Kind is the Mac's kind as labd enrolled it, for a lab-agent set up
 	// without it.

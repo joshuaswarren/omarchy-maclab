@@ -767,9 +767,10 @@ func TestSetupABRefusesUnisolatedSlotA(t *testing.T) {
 }
 
 func TestDiscoverSlotBStaysOnSameDisk(t *testing.T) {
-	// Slot B ESP and Boot are on nvme0n1, Slot B Root is mounted (unavailable),
-	// and an unrelated USB disk sda has an unmounted btrfs partition. Discovery
-	// must refuse instead of binding sda1 as Slot B Root.
+	// Slot B ESP and Boot are on nvme0n1, Slot B Root (nvme0n1p10) is mounted,
+	// and there is BOTH an unrelated later partition on nvme0n1 (after Recovery)
+	// AND an unmounted btrfs partition on USB disk sda. Discovery must refuse
+	// both instead of binding either unrelated partition.
 	slotBStub := &StubInfo{VGID: "EF3AAD5E-0B1C-4B5C-BA85-F5CB8E2B1E08"}
 	slotAStub := &StubInfo{VGID: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"}
 	parts := []lsblkDevice{
@@ -777,6 +778,8 @@ func TestDiscoverSlotBStaysOnSameDisk(t *testing.T) {
 		{Name: "nvme0n1p8", Path: "/dev/nvme0n1p8", PKName: "nvme0n1", PartUUID: "191f1ccf-9e6f-4d2b-bcf8-58f55f8a3d92", PartType: gptTypeEFI, FSType: "vfat", Size: 512 << 20},
 		{Name: "nvme0n1p9", Path: "/dev/nvme0n1p9", PKName: "nvme0n1", PartUUID: "4b0bb0c8-0649-47d1-927b-66ad2711115f", PartType: gptTypeLinux, FSType: "ext4", Label: "OMARCHY_BOOT", Size: 2 << 30},
 		{Name: "nvme0n1p10", Path: "/dev/nvme0n1p10", PKName: "nvme0n1", PartUUID: "fa2cde06-09bb-40ee-b228-7287c6f835d7", PartType: gptTypeLinux, FSType: "btrfs", MountPoints: []string{"/mnt/busy"}, Size: 100 << 30},
+		{Name: "nvme0n1p11", Path: "/dev/nvme0n1p11", PKName: "nvme0n1", PartUUID: "84838121-8a2d-46e0-b69d-0b1d59f0b84a", PartType: "52637672-7900-11aa-aa11-00306543ecac", FSType: "apfs", Size: 5 << 30},
+		{Name: "nvme0n1p12", Path: "/dev/nvme0n1p12", PKName: "nvme0n1", PartUUID: "22222222-3333-4444-5555-666666666666", PartType: gptTypeLinux, FSType: "btrfs", Size: 200 << 30},
 		{Name: "sda1", Path: "/dev/sda1", PKName: "sda", PartUUID: "11111111-2222-3333-4444-555555555555", PartType: gptTypeLinux, FSType: "btrfs", Size: 500 << 30},
 	}
 	readStub := func(ctx context.Context, partUUID string) (*StubInfo, error) {
@@ -785,10 +788,10 @@ func TestDiscoverSlotBStaysOnSameDisk(t *testing.T) {
 		}
 		return nil, os.ErrNotExist
 	}
-	if _, _, _, _, err := discoverSlotBPartitions(context.Background(), parts, "63790b5b-1c39-48a8-912b-374ae2e64363", "", "", slotAStub, readStub); err == nil || !strings.Contains(err.Error(), "same disk") {
-		t.Fatalf("expected discoverSlotBPartitions to refuse crossing onto sda1, got %v", err)
+	if _, _, _, _, err := discoverSlotBPartitions(context.Background(), parts, "63790b5b-1c39-48a8-912b-374ae2e64363", "", "", slotAStub, readStub); err == nil {
+		t.Fatal("expected discoverSlotBPartitions to refuse when contiguous Slot B Root is mounted (must not skip to nvme0n1p12 or sda1)")
 	}
-	// Once nvme0n1p10 is unmounted, discovery picks nvme0n1p8/p9/p10 and ignores sda1.
+	// Once nvme0n1p10 is unmounted, discovery picks contiguous nvme0n1p8/p9/p10 and ignores nvme0n1p12 and sda1.
 	parts[3].MountPoints = nil
 	esp, boot, root, _, err := discoverSlotBPartitions(context.Background(), parts, "63790b5b-1c39-48a8-912b-374ae2e64363", "", "", slotAStub, readStub)
 	if err != nil {

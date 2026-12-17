@@ -1706,7 +1706,9 @@ func (s *Server) hCheckin(w http.ResponseWriter, r *http.Request) {
 	hold, _ := strconv.Atoi(r.URL.Query().Get("wait_ms"))
 	wait := min(time.Duration(hold)*time.Millisecond, s.cfg.Interval)
 	if wait > 0 {
-		v.waitFor(r.Context(), wait, func() bool { return len(v.pending) > 0 || v.d.BootID != ci.BootID })
+		v.waitFor(r.Context(), wait, func() bool {
+			return len(v.pending) > 0 || (v.flashAway && !v.flashCancelSent) || v.d.BootID != ci.BootID
+		})
 	}
 	resp := v.deliver(ci.BootID)
 	resp.AuditHave = v.auditHaveNow()
