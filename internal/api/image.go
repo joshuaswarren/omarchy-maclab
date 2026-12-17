@@ -185,6 +185,7 @@ type ImageHarvestResult struct {
 	DurationSec     float64      `json:"duration_sec,omitempty"`
 	Error           string       `json:"error,omitempty"`
 	Files           []string     `json:"files,omitempty"`
+	TruncatedFiles  []string     `json:"truncated_files,omitempty"`
 }
 
 // ImageJobSpec turns a labd job into an unattended A/B image flash and test

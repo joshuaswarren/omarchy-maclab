@@ -310,10 +310,19 @@ func (c *ImageCache) Resolve(ctx context.Context, src api.ImageSource, deviceID 
 		if err != nil {
 			return nil, err
 		}
+		var supportedFW []string
+		if src.MetadataURL != "" {
+			fw, err := c.fetchSupportedFW(ctx, src.MetadataURL, trimSHA256Prefix(src.MetadataSHA256))
+			if err != nil {
+				return nil, fmt.Errorf("fetch installer_data.json: %w", err)
+			}
+			supportedFW = fw
+		}
 		return &ResolvedImage{
-			ZipPath: dst,
-			SHA256:  sha,
-			Lane:    lane,
+			ZipPath:     dst,
+			SHA256:      sha,
+			Lane:        lane,
+			SupportedFW: supportedFW,
 		}, nil
 	}
 

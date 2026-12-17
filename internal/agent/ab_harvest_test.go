@@ -211,7 +211,8 @@ func TestABHarvesterScenarios(t *testing.T) {
 		h.MaxJournalBytes = 128
 		h.MaxFiles = 10
 
-		if _, err := h.Harvest(context.Background(), "ab-expected", outDir); err != nil {
+		got, err := h.Harvest(context.Background(), "ab-expected", outDir)
+		if err != nil {
 			t.Fatalf("Harvest: %v", err)
 		}
 		if st, err := os.Stat(filepath.Join(outDir, "huge.log")); err != nil || st.Size() > 256 {
@@ -222,6 +223,43 @@ func TestABHarvesterScenarios(t *testing.T) {
 		}
 		if b, err := os.ReadFile(filepath.Join(outDir, "slotb-journal.txt")); err != nil || !strings.Contains(string(b), "truncated") || len(b) > 256 {
 			t.Errorf("slotb-journal.txt not capped/truncated: len=%d err=%v", len(b), err)
+		}
+		truncJoin := strings.Join(got.TruncatedFiles, ",")
+		for _, wantTrunc := range []string{"huge.log", "omarchy-mac-first-boot.log", "slotb-journal.txt"} {
+			if !strings.Contains(truncJoin, wantTrunc) {
+				t.Errorf("TruncatedFiles = %v, want %q reported", got.TruncatedFiles, wantTrunc)
+			}
+		}
+	})
+
+	t.Run("harvest caps directory entries and honors canceled context", func(t *testing.T) {
+		logRoot := t.TempDir()
+		_ = os.MkdirAll(filepath.Join(logRoot, "maclab-ab"), 0o755)
+		want, _ := json.Marshal(api.ImageHarvestResult{RunID: "ab-expected", ReachedSlotB: true, FirstBootDone: true})
+		_ = os.WriteFile(filepath.Join(logRoot, "maclab-ab/result.json"), want, 0o644)
+		for i := 0; i < 20; i++ {
+			_ = os.MkdirAll(filepath.Join(logRoot, "maclab-ab", "dir-"+strings.Repeat("d", i+1)), 0o755)
+		}
+
+		outDir := filepath.Join(t.TempDir(), "harvested")
+		h := setupHarvester(t, logRoot, "", false)
+		h.MaxEntries = 5
+		got, err := h.Harvest(context.Background(), "ab-expected", outDir)
+		if err != nil {
+			t.Fatalf("Harvest: %v", err)
+		}
+		ents, _ := os.ReadDir(outDir)
+		if len(ents) > 5 {
+			t.Fatalf("expected <= 5 copied entries under MaxEntries=5, got %d", len(ents))
+		}
+		if !strings.Contains(strings.Join(got.TruncatedFiles, ","), "omitted") {
+			t.Errorf("expected omitted marker in TruncatedFiles, got %v", got.TruncatedFiles)
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, err := h.Harvest(ctx, "ab-expected", filepath.Join(t.TempDir(), "canceled")); err == nil {
+			t.Fatal("expected error on canceled context")
 		}
 	})
 

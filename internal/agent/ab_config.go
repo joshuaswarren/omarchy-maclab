@@ -302,6 +302,7 @@ type lsblkOutput struct {
 type lsblkDevice struct {
 	Name        string        `json:"name"`
 	Path        string        `json:"path"`
+	PKName      string        `json:"pkname,omitempty"`
 	PartUUID    string        `json:"partuuid"`
 	PartType    string        `json:"parttype"`
 	FSType      string        `json:"fstype"`
@@ -410,7 +411,7 @@ func SetupAB(ctx context.Context, o ABSetupOptions) (*ABConfig, error) {
 
 	var slotBStub *StubInfo
 	if espUUID == "" || bootUUID == "" || rootUUID == "" {
-		dESP, dBoot, dRoot, dStub, derr := discoverSlotBPartitions(ctx, devs, slotAESP, slotABoot, slotARoot, slotAStub)
+		dESP, dBoot, dRoot, dStub, derr := discoverSlotBPartitions(ctx, devs, slotAESP, slotABoot, slotARoot, slotAStub, o.ReadStub)
 		if derr != nil {
 			return nil, derr
 		}
@@ -562,7 +563,7 @@ func selectABVolumes(vs []blessVolume, wantA, wantB string) (slotA, slotB, slotA
 }
 
 func listBlockPartitions(ctx context.Context) ([]lsblkDevice, error) {
-	out, err := exec.CommandContext(ctx, "lsblk", "-J", "-b", "-o", "NAME,PATH,PARTUUID,PARTTYPE,FSTYPE,LABEL,UUID,MOUNTPOINTS,SIZE").Output()
+	out, err := exec.CommandContext(ctx, "lsblk", "-J", "-b", "-o", "NAME,PATH,PKNAME,PARTUUID,PARTTYPE,FSTYPE,LABEL,UUID,MOUNTPOINTS,SIZE").Output()
 	if err != nil {
 		return nil, fmt.Errorf("lsblk: %w", err)
 	}
@@ -571,16 +572,25 @@ func listBlockPartitions(ctx context.Context) ([]lsblkDevice, error) {
 		return nil, fmt.Errorf("parse lsblk JSON: %w", err)
 	}
 	var parts []lsblkDevice
-	var walk func(devs []lsblkDevice)
-	walk = func(devs []lsblkDevice) {
+	var walk func(devs []lsblkDevice, parent string)
+	walk = func(devs []lsblkDevice, parent string) {
 		for _, d := range devs {
+			pk := d.PKName
+			if pk == "" {
+				pk = parent
+			}
 			if d.PartUUID != "" {
+				d.PKName = pk
 				parts = append(parts, d)
 			}
-			walk(d.Children)
+			nextParent := d.Name
+			if parent != "" {
+				nextParent = parent
+			}
+			walk(d.Children, nextParent)
 		}
 	}
-	walk(parsed.BlockDevices)
+	walk(parsed.BlockDevices, "")
 	return parts, nil
 }
 
@@ -634,10 +644,13 @@ func partitionHasMount(d lsblkDevice) bool {
 	return false
 }
 
-func discoverSlotBPartitions(ctx context.Context, parts []lsblkDevice, slotAESP, slotABoot, slotARoot string, slotAStub *StubInfo) (esp, boot, root string, stub *StubInfo, err error) {
+func discoverSlotBPartitions(ctx context.Context, parts []lsblkDevice, slotAESP, slotABoot, slotARoot string, slotAStub *StubInfo, readStub func(context.Context, string) (*StubInfo, error)) (esp, boot, root string, stub *StubInfo, err error) {
+	if readStub == nil {
+		readStub = readStubInfoFromPartUUID
+	}
 	// Find an unmounted EFI partition containing asahi/stub_info.json whose vgid
 	// differs from Slot A, followed by unmounted Linux Boot (ext4 ~1-4 GiB) and
-	// Root (btrfs >= 20 GiB) partitions.
+	// Root (btrfs >= 20 GiB) partitions on the SAME disk.
 	var espIdx = -1
 	var espCandidates []int
 	for i, p := range parts {
@@ -648,7 +661,7 @@ func discoverSlotBPartitions(ctx context.Context, parts []lsblkDevice, slotAESP,
 		if !strings.EqualFold(p.PartType, gptTypeEFI) {
 			continue
 		}
-		s, rerr := readStubInfoFromPartUUID(ctx, pu)
+		s, rerr := readStub(ctx, pu)
 		if rerr != nil {
 			continue
 		}
@@ -666,12 +679,16 @@ func discoverSlotBPartitions(ctx context.Context, parts []lsblkDevice, slotAESP,
 	}
 	espIdx = espCandidates[0]
 	esp = strings.ToLower(parts[espIdx].PartUUID)
+	espDisk := strings.ToLower(strings.TrimSpace(parts[espIdx].PKName))
 
-	// Look for unmounted Linux Boot & Root partitions after the Slot B ESP (the
-	// standard Asahi/Omarchy order: ESP, Boot, Root).
+	// Look for unmounted Linux Boot & Root partitions immediately following the
+	// Slot B ESP on the SAME parent disk (never cross onto USB or other disks).
 	var linuxAfter []lsblkDevice
 	for i := espIdx + 1; i < len(parts); i++ {
 		p := parts[i]
+		if espDisk != "" && !strings.EqualFold(strings.TrimSpace(p.PKName), espDisk) {
+			continue
+		}
 		pu := strings.ToLower(p.PartUUID)
 		if pu == slotAESP || pu == slotABoot || pu == slotARoot || partitionHasMount(p) {
 			continue
@@ -681,22 +698,25 @@ func discoverSlotBPartitions(ctx context.Context, parts []lsblkDevice, slotAESP,
 		}
 	}
 	if len(linuxAfter) < 2 {
-		return "", "", "", nil, fmt.Errorf("found Slot B ESP %s but fewer than 2 unmounted Linux partitions after it; pass --boot-partuuid and --root-partuuid", esp)
+		return "", "", "", nil, fmt.Errorf("found Slot B ESP %s but fewer than 2 unmounted Linux partitions after it on the same disk; pass --boot-partuuid and --root-partuuid", esp)
 	}
-	// Pick Boot (~512 MiB..8 GiB, preferring ext4 or OMARCHY_BOOT) and Root (>= 16 GiB, preferring btrfs or OMARCHY_ROOT).
+	// Pick Boot (~512 MiB..8 GiB, ext4 or OMARCHY_BOOT) and Root (>= 16 GiB, btrfs or OMARCHY_ROOT),
+	// refusing ambiguous layouts where more than one candidate matches on the same disk.
+	var bootCands, rootCands []string
 	for _, p := range linuxAfter {
 		pu := strings.ToLower(p.PartUUID)
-		if boot == "" && (p.FSType == "ext4" || strings.EqualFold(p.Label, "OMARCHY_BOOT") || (p.Size >= 512<<20 && p.Size <= 8<<30)) {
-			boot = pu
-			continue
-		}
-		if root == "" && pu != boot && (p.FSType == "btrfs" || strings.EqualFold(p.Label, "OMARCHY_ROOT") || p.Size >= 16<<30) {
-			root = pu
+		isBoot := p.FSType == "ext4" || strings.EqualFold(p.Label, "OMARCHY_BOOT") || (p.Size >= 512<<20 && p.Size <= 8<<30)
+		isRoot := p.FSType == "btrfs" || strings.EqualFold(p.Label, "OMARCHY_ROOT") || p.Size >= 16<<30
+		if isBoot && !isRoot {
+			bootCands = append(bootCands, pu)
+		} else if isRoot && !isBoot {
+			rootCands = append(rootCands, pu)
 		}
 	}
-	if boot == "" || root == "" {
-		return "", "", "", nil, fmt.Errorf("could not uniquely identify Slot B Boot and Root partitions after ESP %s; pass --boot-partuuid and --root-partuuid", esp)
+	if len(bootCands) != 1 || len(rootCands) != 1 {
+		return "", "", "", nil, fmt.Errorf("could not uniquely identify Slot B Boot (%d candidates) and Root (%d candidates) after ESP %s; pass --boot-partuuid and --root-partuuid", len(bootCands), len(rootCands), esp)
 	}
+	boot, root = bootCands[0], rootCands[0]
 	return esp, boot, root, stub, nil
 }
 

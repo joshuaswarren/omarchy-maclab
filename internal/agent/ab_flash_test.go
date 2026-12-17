@@ -452,6 +452,10 @@ func TestABFlasherSafetyRefusalsLeaveDiskUntouched(t *testing.T) {
 
 	t.Run("FAT32 case-insensitive asahi and vendorfw protection in zip", func(t *testing.T) {
 		env := newFakeABEnv(t, "26.6.2")
+		origStub, err := os.ReadFile(filepath.Join(env.espDir, "asahi/stub_info.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
 		zipPath, zipSHA := makeFakeImageZip(t, t.TempDir(), map[string][]byte{
 			"esp/EFI/BOOT/BOOTAA64.EFI":  []byte("efi-boot"),
 			"esp/limine.conf":            []byte("/+Omarchy\n  cmdline: root=UUID=4f4d5801-524f-4f54-8000-000000000001 rw\n"),
@@ -459,9 +463,13 @@ func TestABFlasherSafetyRefusalsLeaveDiskUntouched(t *testing.T) {
 			"esp/m1n1/boot-ctxr.bin":     []byte("confined-stage2-bytes"),
 			"esp/aurora/stage1.macho":    []byte("stage1-macho-bytes"),
 			"esp/ASAHI/stub_info.json":   []byte(`{"vgid":"00000000-0000-0000-0000-000000000000"}`),
+			"esp/ASAHI/poison.txt":       []byte("evil"),
 			"esp/asahi./stub_info.json":  []byte(`{"vgid":"00000000-0000-0000-0000-000000000000"}`),
+			"esp/asahi./poison.txt":      []byte("evil"),
 			"esp/VendorFW/firmware.tar":  []byte("evil-overwrite"),
+			"esp/VendorFW/poison.txt":    []byte("evil"),
 			"esp/vendorfw./firmware.tar": []byte("evil-overwrite"),
+			"esp/vendorfw./poison.txt":   []byte("evil"),
 			"boot.img":                   []byte("NEW-BOOT"),
 			"root.img":                   []byte("NEW-ROOT"),
 		})
@@ -470,10 +478,16 @@ func TestABFlasherSafetyRefusalsLeaveDiskUntouched(t *testing.T) {
 		}, nil); err != nil {
 			t.Fatalf("Flash: %v", err)
 		}
-		for _, forbidden := range []string{"ASAHI", "asahi.", "VendorFW", "vendorfw."} {
+		for _, forbidden := range []string{
+			"asahi/poison.txt", "ASAHI/poison.txt", "asahi.",
+			"vendorfw/poison.txt", "VendorFW/poison.txt", "vendorfw.",
+		} {
 			if _, err := os.Stat(filepath.Join(env.espDir, forbidden)); !os.IsNotExist(err) {
-				t.Errorf("%s/ member must not be extracted onto ESP", forbidden)
+				t.Errorf("%s must not be extracted onto ESP", forbidden)
 			}
+		}
+		if b, err := os.ReadFile(filepath.Join(env.espDir, "asahi/stub_info.json")); err != nil || string(b) != string(origStub) {
+			t.Fatalf("asahi/stub_info.json altered: %v %q", err, string(b))
 		}
 		if b, err := os.ReadFile(filepath.Join(env.espDir, "vendorfw/firmware.tar")); err != nil || string(b) != "vendorfw-bytes" {
 			t.Fatalf("vendorfw/firmware.tar altered: %v %q", err, string(b))
@@ -735,6 +749,39 @@ func TestABFlasherSafetyRefusalsLeaveDiskUntouched(t *testing.T) {
 		}
 		if ents, _ := os.ReadDir(outside); len(ents) != 0 {
 			t.Fatalf("outside directory was modified through symlink: %v", ents)
+		}
+	})
+
+	t.Run("overlay refuses pre-existing symlink at final systemd unit filename", func(t *testing.T) {
+		outsideFile := filepath.Join(t.TempDir(), "victim.txt")
+		_ = os.WriteFile(outsideFile, []byte("keep-me"), 0o644)
+		slotBRoot := t.TempDir()
+		_ = os.MkdirAll(filepath.Join(slotBRoot, "etc/systemd/system"), 0o755)
+		if err := os.Symlink(outsideFile, filepath.Join(slotBRoot, "etc/systemd/system/maclab-ab-runner.service")); err != nil {
+			t.Fatal(err)
+		}
+		selfBin := filepath.Join(t.TempDir(), "lab-agent")
+		_ = os.WriteFile(selfBin, []byte("bin"), 0o755)
+		err := InjectSlotBOverlay(context.Background(), slotBRoot, OverlayOptions{
+			SelfBinary: selfBin,
+			Spec:       ABRunSpec{RunID: "ab-unit-sym"},
+		})
+		if err == nil || !strings.Contains(err.Error(), "symlink") {
+			t.Fatalf("expected symlink refusal for unit file, got %v", err)
+		}
+		if b, _ := os.ReadFile(outsideFile); string(b) != "keep-me" {
+			t.Fatalf("outside file was overwritten through unit symlink: %q", string(b))
+		}
+	})
+
+	t.Run("Flash refuses unsupported omarchy-m-test builtin before writing", func(t *testing.T) {
+		env := newFakeABEnv(t, "26.6.2")
+		_, err := env.flasher().Flash(context.Background(), "j-omt", api.ImageFlashArgs{
+			Source: api.ImageSource{LocalPath: env.zipPath, SHA256: env.zipSHA},
+			Tests:  []api.TestSpec{{Name: "omarchy-m-test", Builtin: "omarchy-m-test", GUI: true}},
+		}, nil)
+		if err == nil || !errors.Is(err, errStageUnchanged) || !strings.Contains(err.Error(), "omarchy-m-test") {
+			t.Fatalf("expected errStageUnchanged refusal for omarchy-m-test, got %v", err)
 		}
 	})
 

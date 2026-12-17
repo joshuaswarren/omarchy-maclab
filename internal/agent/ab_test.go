@@ -509,6 +509,29 @@ func TestVerifyCatalogEnvelopeAndResumableCache(t *testing.T) {
 		t.Fatalf("expected metadata sha256 mismatch error, got %v", err)
 	}
 
+	// Artifact source with MetadataURL fetches and verifies SupportedFW (failing closed on bad SHA).
+	artFetch := func(ctx context.Context, sha, dst string) error {
+		return os.WriteFile(dst, payloadBytes, 0o644)
+	}
+	artResolved, err := cache.Resolve(context.Background(), api.ImageSource{
+		Artifact:       payloadSHA,
+		MetadataURL:    srv.URL + "/installer_data.json",
+		MetadataSHA256: metaSHA,
+	}, "apple,j313", false, artFetch)
+	if err != nil {
+		t.Fatalf("Resolve(Artifact+MetadataURL): %v", err)
+	}
+	if len(artResolved.SupportedFW) != 2 {
+		t.Fatalf("expected Artifact SupportedFW from MetadataURL, got %+v", artResolved)
+	}
+	if _, err := cache.Resolve(context.Background(), api.ImageSource{
+		Artifact:       payloadSHA,
+		MetadataURL:    srv.URL + "/installer_data.json",
+		MetadataSHA256: wrongSHA,
+	}, "apple,j313", false, artFetch); err == nil || !strings.Contains(err.Error(), "sha256") {
+		t.Fatalf("expected Artifact metadata sha256 mismatch error, got %v", err)
+	}
+
 	// Tampered signature must fail VerifyCatalogEnvelope.
 	badEnv := signedCatalogEnvelope{
 		SchemaVersion: 1,
@@ -740,6 +763,86 @@ func TestSetupABRefusesUnisolatedSlotA(t *testing.T) {
 	}
 	if cfg.DeviceClass != "j815ap" || cfg.Stage1Mode != Stage1ModeMachO {
 		t.Fatalf("unexpected ABConfig: %+v", cfg)
+	}
+}
+
+func TestDiscoverSlotBStaysOnSameDisk(t *testing.T) {
+	// Slot B ESP and Boot are on nvme0n1, Slot B Root is mounted (unavailable),
+	// and an unrelated USB disk sda has an unmounted btrfs partition. Discovery
+	// must refuse instead of binding sda1 as Slot B Root.
+	slotBStub := &StubInfo{VGID: "EF3AAD5E-0B1C-4B5C-BA85-F5CB8E2B1E08"}
+	slotAStub := &StubInfo{VGID: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"}
+	parts := []lsblkDevice{
+		{Name: "nvme0n1p4", Path: "/dev/nvme0n1p4", PKName: "nvme0n1", PartUUID: "63790b5b-1c39-48a8-912b-374ae2e64363", PartType: gptTypeEFI, MountPoints: []string{"/boot/efi"}},
+		{Name: "nvme0n1p8", Path: "/dev/nvme0n1p8", PKName: "nvme0n1", PartUUID: "191f1ccf-9e6f-4d2b-bcf8-58f55f8a3d92", PartType: gptTypeEFI, FSType: "vfat", Size: 512 << 20},
+		{Name: "nvme0n1p9", Path: "/dev/nvme0n1p9", PKName: "nvme0n1", PartUUID: "4b0bb0c8-0649-47d1-927b-66ad2711115f", PartType: gptTypeLinux, FSType: "ext4", Label: "OMARCHY_BOOT", Size: 2 << 30},
+		{Name: "nvme0n1p10", Path: "/dev/nvme0n1p10", PKName: "nvme0n1", PartUUID: "fa2cde06-09bb-40ee-b228-7287c6f835d7", PartType: gptTypeLinux, FSType: "btrfs", MountPoints: []string{"/mnt/busy"}, Size: 100 << 30},
+		{Name: "sda1", Path: "/dev/sda1", PKName: "sda", PartUUID: "11111111-2222-3333-4444-555555555555", PartType: gptTypeLinux, FSType: "btrfs", Size: 500 << 30},
+	}
+	readStub := func(ctx context.Context, partUUID string) (*StubInfo, error) {
+		if strings.EqualFold(partUUID, "191f1ccf-9e6f-4d2b-bcf8-58f55f8a3d92") {
+			return slotBStub, nil
+		}
+		return nil, os.ErrNotExist
+	}
+	if _, _, _, _, err := discoverSlotBPartitions(context.Background(), parts, "63790b5b-1c39-48a8-912b-374ae2e64363", "", "", slotAStub, readStub); err == nil || !strings.Contains(err.Error(), "same disk") {
+		t.Fatalf("expected discoverSlotBPartitions to refuse crossing onto sda1, got %v", err)
+	}
+	// Once nvme0n1p10 is unmounted, discovery picks nvme0n1p8/p9/p10 and ignores sda1.
+	parts[3].MountPoints = nil
+	esp, boot, root, _, err := discoverSlotBPartitions(context.Background(), parts, "63790b5b-1c39-48a8-912b-374ae2e64363", "", "", slotAStub, readStub)
+	if err != nil {
+		t.Fatalf("discoverSlotBPartitions on nvme0n1 failed: %v", err)
+	}
+	if esp != "191f1ccf-9e6f-4d2b-bcf8-58f55f8a3d92" || boot != "4b0bb0c8-0649-47d1-927b-66ad2711115f" || root != "fa2cde06-09bb-40ee-b228-7287c6f835d7" {
+		t.Fatalf("unexpected discovered Slot B partitions: esp=%s boot=%s root=%s", esp, boot, root)
+	}
+}
+
+func TestABPrepPendingRebuildBlocksIsolationUntilLimineSucceeds(t *testing.T) {
+	root := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(root, "etc/mkinitcpio.conf.d"), 0o755)
+	_ = os.WriteFile(filepath.Join(root, "etc/fstab"), []byte("UUID="+slotADefaultESPUUID+" /boot/efi vfat defaults 0 2\nUUID="+slotADefaultBootUUID+" /boot ext4 defaults 0 2\n"), 0o644)
+	parts := []lsblkDevice{
+		{Path: "/dev/nvme0n1p4", UUID: slotADefaultESPUUID, MountPoints: []string{"/boot/efi"}},
+		{Path: "/dev/nvme0n1p5", UUID: slotADefaultBootUUID, MountPoints: []string{"/boot"}},
+		{Path: "/dev/nvme0n1p6", UUID: "eb034d46-2ea7-40e4-8917-770ab150ed21", MountPoints: []string{"/"}},
+	}
+	inspectFn := func(ctx context.Context) (*ABPrepStatus, error) {
+		return inspectSlotAFromParts(root, parts), nil
+	}
+
+	// First apply writes drop-in, then limine-update fails.
+	_, err := PrepSlotA(context.Background(), ABPrepOptions{
+		RootDir:   root,
+		Apply:     true,
+		IsRoot:    func() bool { return true },
+		Inspect:   inspectFn,
+		RunLimine: func(context.Context) error { return errors.New("limine-update boom") },
+	})
+	if err == nil || !strings.Contains(err.Error(), "limine-update boom") {
+		t.Fatalf("expected limine-update error, got %v", err)
+	}
+	// Inspect MUST NOT consider Slot A isolated while rebuild is pending.
+	st := inspectSlotAFromParts(root, parts)
+	if st.Isolated() {
+		t.Fatalf("Slot A must NOT report Isolated() after failed limine-update: %+v", st)
+	}
+
+	// Re-run with working limine-update MUST retry RunLimine and clear pending state.
+	limineRan := false
+	st2, err := PrepSlotA(context.Background(), ABPrepOptions{
+		RootDir: root,
+		Apply:   true,
+		IsRoot:  func() bool { return true },
+		Inspect: inspectFn,
+		RunLimine: func(context.Context) error {
+			limineRan = true
+			return nil
+		},
+	})
+	if err != nil || !st2.Isolated() || !limineRan {
+		t.Fatalf("expected retry to run limine-update and succeed: limineRan=%v st=%+v err=%v", limineRan, st2, err)
 	}
 }
 

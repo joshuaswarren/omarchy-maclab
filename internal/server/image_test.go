@@ -124,6 +124,20 @@ func TestImageJobAdmissionGates(t *testing.T) {
 		if err == nil || code != 400 || !strings.Contains(err.Error(), "64-hex") {
 			t.Fatalf("expected 400 non-sha256 Script refusal, got code=%d err=%v", code, err)
 		}
+
+		// Unsupported offline omarchy-m-test builtin must be refused by labd.
+		_, code, err = l.s.submit(imageTestMaintainer, api.JobSpec{
+			Device: l.name,
+			Holder: "tester",
+			Tests:  []api.TestSpec{{Name: "omarchy-m-test", Builtin: "omarchy-m-test", GUI: true}},
+			Image: &api.ImageJobSpec{
+				Source:     api.ImageSource{Channel: "edge"},
+				AllowNoOOB: true,
+			},
+		}, "")
+		if err == nil || code != 400 || !strings.Contains(err.Error(), "omarchy-m-test") {
+			t.Fatalf("expected 400 omarchy-m-test refusal, got code=%d err=%v", code, err)
+		}
 	})
 
 	t.Run("refuses non-Maintainer M team member", func(t *testing.T) {
@@ -439,9 +453,7 @@ func TestImageJobFailureModes(t *testing.T) {
 		if done.Outcome != api.OutcomeCanceled || !strings.Contains(done.Summary, "Slot A returned") {
 			t.Fatalf("outcome = %s (%s), want canceled after Slot A returned", done.Outcome, done.Summary)
 		}
-		if d := l.s.dev(l.name).snapshot(); d.State != api.StateReady {
-			t.Fatalf("device state after return = %s, want ready", d.State)
-		}
+		l.waitDevice(func(d api.Device) bool { return d.State == api.StateReady })
 	})
 
 	t.Run("Slot B hang recovered by OOB hard reset harvests @log and reports crashed_or_hung", func(t *testing.T) {
@@ -568,9 +580,7 @@ func TestImageJobFailureModes(t *testing.T) {
 		if len(j.Result.Recovery) != 2 || !strings.Contains(j.Result.Recovery[1], "unspent one-shot") {
 			t.Fatalf("expected 2 OOB hard resets in Recovery, got %v", j.Result.Recovery)
 		}
-		if d := l.s.dev(l.name).snapshot(); d.State != api.StateReady {
-			t.Fatalf("healthy Mac should return to ready, got %s", d.State)
-		}
+		l.waitDevice(func(d api.Device) bool { return d.State == api.StateReady })
 	})
 
 	t.Run("harvest copy I/O error from ABHarvester reports infra_error not tests_failed", func(t *testing.T) {
@@ -821,6 +831,138 @@ func TestImageJobFailureModes(t *testing.T) {
 		}
 		if jAllowed.Result.Image == nil || jAllowed.Result.Image.Flash == nil || !jAllowed.Result.Image.Flash.CatalogFallback || jAllowed.Result.Image.Flash.CatalogModel != "apple,j313" {
 			t.Fatalf("expected CatalogFallback=true CatalogModel=apple,j313, got %+v", jAllowed.Result.Image)
+		}
+	})
+
+	t.Run("CmdImageFlash grants image artifact and test inputs and specRefs pins image artifact", func(t *testing.T) {
+		imgSHA := strings.Repeat("a", 64)
+		scriptSHA := strings.Repeat("b", 64)
+		paySHA := strings.Repeat("c", 64)
+		argsJSON, _ := json.Marshal(api.ImageFlashArgs{
+			RunID:  "ab-1",
+			Source: api.ImageSource{Artifact: imgSHA},
+			Tests: []api.TestSpec{{
+				Name:    "t1",
+				Script:  scriptSHA,
+				Payload: []api.PayloadFile{{Name: "in.bin", SHA256: paySHA}},
+			}},
+		})
+		grants := artifactsIn(api.Command{Kind: api.CmdImageFlash, Args: argsJSON})
+		joined := strings.Join(grants, ",")
+		for _, want := range []string{imgSHA, scriptSHA, paySHA} {
+			if !strings.Contains(joined, want) {
+				t.Errorf("artifactsIn(CmdImageFlash) missing %s: %v", want, grants)
+			}
+		}
+		refs := specRefs(api.JobSpec{Image: &api.ImageJobSpec{Source: api.ImageSource{Artifact: imgSHA}}})
+		if !strings.Contains(strings.Join(refs, ","), imgSHA) {
+			t.Errorf("specRefs missing image artifact %s: %v", imgSHA, refs)
+		}
+	})
+
+	t.Run("failed boot_check or missing desktop fails image job unless NoGUI", func(t *testing.T) {
+		l := newLabWith(t, labConfig{oob: true})
+		l.baseline()
+		takeTestLease(t, l, imageTestMaintainer, "tester")
+
+		l.sim.SetImageBehavior(&agent.SimImageBehavior{
+			Harvest: &api.ImageHarvestResult{
+				ReachedSlotB:    true,
+				FirstBootDone:   true,
+				BootCheckOK:     false,
+				BootCheckOutput: "boot files mismatch",
+				DesktopReady:    true,
+			},
+		})
+		j1 := runAsMaintainer(t, l, api.JobSpec{
+			Device: l.name,
+			Holder: "tester",
+			Image:  &api.ImageJobSpec{Source: api.ImageSource{Channel: "edge"}},
+		})
+		if j1.Outcome != api.OutcomeTestsFailed || !strings.Contains(j1.Summary, "boot-chain check failed") {
+			t.Fatalf("BootCheckOK=false: outcome=%s summary=%q, want tests_failed", j1.Outcome, j1.Summary)
+		}
+
+		l.sim.SetImageBehavior(&agent.SimImageBehavior{
+			Harvest: &api.ImageHarvestResult{
+				ReachedSlotB:  true,
+				FirstBootDone: true,
+				BootCheckOK:   true,
+				DesktopReady:  false,
+			},
+		})
+		j2 := runAsMaintainer(t, l, api.JobSpec{
+			Device: l.name,
+			Holder: "tester",
+			Image:  &api.ImageJobSpec{Source: api.ImageSource{Channel: "edge"}, NoGUI: false},
+		})
+		if j2.Outcome != api.OutcomeTestsFailed || !strings.Contains(j2.Summary, "desktop session never became ready") {
+			t.Fatalf("DesktopReady=false with GUI: outcome=%s summary=%q, want tests_failed", j2.Outcome, j2.Summary)
+		}
+
+		j3 := runAsMaintainer(t, l, api.JobSpec{
+			Device: l.name,
+			Holder: "tester",
+			Image:  &api.ImageJobSpec{Source: api.ImageSource{Channel: "edge"}, NoGUI: true},
+		})
+		if j3.Outcome != api.OutcomePass {
+			t.Fatalf("DesktopReady=false with NoGUI=true: outcome=%s (%s), want pass", j3.Outcome, j3.Summary)
+		}
+	})
+
+	t.Run("canceled CmdImageFlash fences Mac until agent flash goroutine exits", func(t *testing.T) {
+		l := newLabWith(t, labConfig{oob: true})
+		l.baseline()
+		takeTestLease(t, l, imageTestMaintainer, "tester")
+
+		gate1 := make(chan struct{})
+		started1 := make(chan struct{})
+		l.sim.SetImageBehavior(&agent.SimImageBehavior{
+			FlashGate:    gate1,
+			FlashStarted: started1,
+		})
+		j1, code, err := l.s.submit(imageTestMaintainer, api.JobSpec{
+			Device: l.name,
+			Holder: "tester",
+			Image:  &api.ImageJobSpec{Source: api.ImageSource{Channel: "edge"}},
+		}, "")
+		if err != nil {
+			t.Fatalf("submit j1 (%d): %v", code, err)
+		}
+		<-started1
+		if !l.s.cancelJob(j1.ID, "user canceled during flash") {
+			t.Fatal("cancelJob(j1) returned false")
+		}
+		done1 := l.wait(j1.ID, 15*time.Second)
+		if done1.Outcome != api.OutcomeCanceled {
+			t.Fatalf("j1 outcome = %s (%s), want canceled", done1.Outcome, done1.Summary)
+		}
+
+		// Queue a second job while j1's flash goroutine is still blocked on gate1:
+		// the Mac must stay fenced (v.flashAway) and NOT start j2 yet.
+		started2 := make(chan struct{})
+		l.sim.SetImageBehavior(&agent.SimImageBehavior{
+			FlashStarted: started2,
+		})
+		j2, code, err := l.s.submit(imageTestMaintainer, api.JobSpec{
+			Device: l.name,
+			Holder: "tester",
+			Image:  &api.ImageJobSpec{Source: api.ImageSource{Channel: "edge"}},
+		}, "")
+		if err != nil {
+			t.Fatalf("submit j2 (%d): %v", code, err)
+		}
+		select {
+		case <-started2:
+			t.Fatal("j2 started flashing while j1's forgotten flash was still running on agent")
+		case <-time.After(350 * time.Millisecond):
+		}
+
+		// Let j1's flash goroutine exit; next check-in clears v.flashAway and j2 runs to pass.
+		close(gate1)
+		done2 := l.wait(j2.ID, 15*time.Second)
+		if done2.Outcome != api.OutcomePass {
+			t.Fatalf("j2 outcome = %s (%s), want pass after fence clears", done2.Outcome, done2.Summary)
 		}
 	})
 }

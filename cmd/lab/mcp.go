@@ -268,7 +268,7 @@ func newMCP(c *client.Client) *mcp.Server {
 		MetadataURL            string   `json:"metadata_url,omitempty" jsonschema:"optional installer_data.json URL"`
 		MetadataSHA256         string   `json:"metadata_sha256,omitempty" jsonschema:"optional installer_data.json 64-hex SHA-256"`
 		Tests                  []string `json:"tests,omitempty" jsonschema:"builtin tests to run on Slot B"`
-		GUITests               []string `json:"gui_tests,omitempty" jsonschema:"builtin GUI tests to run in Slot B's Wayland session (e.g. gui-smoke, bench, omarchy-m-test)"`
+		GUITests               []string `json:"gui_tests,omitempty" jsonschema:"builtin GUI tests to run in Slot B's Wayland session (e.g. gui-smoke, bench)"`
 		Scripts                []string `json:"scripts,omitempty" jsonschema:"local paths to shell scripts to upload and run on Slot B"`
 		GUIScripts             []string `json:"gui_scripts,omitempty" jsonschema:"local paths to shell scripts to run in Slot B's Wayland session"`
 		Payload                []string `json:"payload,omitempty" jsonschema:"files for script tests under $MACLAB_IN, NAME=PATH or NAME=SHA256"`
@@ -281,7 +281,7 @@ func newMCP(c *client.Client) *mcp.Server {
 		NoGUI                  bool     `json:"no_gui,omitempty" jsonschema:"skip disposable GUI user provisioning on Slot B"`
 		WaitSec                int      `json:"wait_sec,omitempty" jsonschema:"seconds to wait before returning (0 returns queued job immediately)"`
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "lab_image", Description: "Flash a full Omarchy OS image onto Slot B of a leased Lab-owned Mac (Maintainers only), boot it once offline with hardware watchdog protection, run tests (including GUI/bench/omarchy-m-test), and harvest results and logs from Slot B @log. Requires your own active Lease on the Mac and an oobd Sighting unless allow_no_oob is set. Never allowed on a Volunteer's Mac. Use lab_wait for completion and lab_logs for harvested Slot B files."},
+	mcp.AddTool(s, &mcp.Tool{Name: "lab_image", Description: "Flash a full Omarchy OS image onto Slot B of a leased Lab-owned Mac (Maintainers only), boot it once offline with hardware watchdog protection, run tests (including GUI/bench/custom scripts), and harvest results and logs from Slot B @log. Requires your own active Lease on the Mac and an oobd Sighting unless allow_no_oob is set. Never allowed on a Volunteer's Mac. Use lab_wait for completion and lab_logs for harvested Slot B files."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, a imageArg) (*mcp.CallToolResult, any, error) {
 			up := *c
 			up.UploadFor = a.Device

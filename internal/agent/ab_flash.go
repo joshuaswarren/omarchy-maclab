@@ -374,6 +374,9 @@ func (f *ABFlasher) Flash(ctx context.Context, jobID string, a api.ImageFlashArg
 	// an arbitrary Slot A path (e.g. /etc/maclab/agent.json) can never be copied
 	// onto Slot B's unencrypted root.
 	for _, t := range a.Tests {
+		if t.Builtin == "omarchy-m-test" {
+			return nil, stageUnchanged(fmt.Errorf("test %s: builtin omarchy-m-test is not supported in offline Slot B image runs (requires a staged lab binary)", t.Name))
+		}
 		if err := t.PayloadError(); err != nil {
 			return nil, stageUnchanged(fmt.Errorf("test %s: %w", t.Name, err))
 		}
@@ -1038,12 +1041,12 @@ func InjectSlotBOverlay(ctx context.Context, slotBRoot string, o OverlayOptions)
 		return err
 	}
 
-	// 6. Install & enable Slot B systemd units:
+	// 6. Install & enable Slot B systemd units (validating every final filename
+	//    via resolveFileInsideRoot so pre-existing symlinks in Slot B @ cannot escape):
 	//    - maclab-ab-deadline.service (starts early, opens /dev/watchdog0, enforces hard reboot ceiling)
 	//    - maclab-ab-provision.service (after omarchy-mac-first-boot, before display-manager: creates disposable labtest user + autologin)
 	//    - maclab-ab-runner.service (after provision & multi-user: runs tests, writes @log results, reboots back to Slot A)
-	sysDir, err := ensureDirInsideRoot(slotBRoot, "etc/systemd/system", 0o755)
-	if err != nil {
+	if _, err := ensureDirInsideRoot(slotBRoot, "etc/systemd/system", 0o755); err != nil {
 		return err
 	}
 	wantsMulti, err := ensureDirInsideRoot(slotBRoot, "etc/systemd/system/multi-user.target.wants", 0o755)
@@ -1112,7 +1115,10 @@ WantedBy=graphical.target
 	}
 
 	for name, u := range units {
-		unitPath := filepath.Join(sysDir, name)
+		unitPath, err := resolveFileInsideRoot(slotBRoot, "etc/systemd/system/"+name, 0o755)
+		if err != nil {
+			return fmt.Errorf("resolve %s: %w", name, err)
+		}
 		if err := os.WriteFile(unitPath, []byte(u.body), 0o644); err != nil {
 			return fmt.Errorf("write %s: %w", name, err)
 		}
@@ -1125,10 +1131,20 @@ WantedBy=graphical.target
 	return nil
 }
 
+func refuseSymlinkTarget(dst string) error {
+	if st, err := os.Lstat(dst); err == nil && st.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("refusing symlink target %s inside Slot B @", dst)
+	}
+	return nil
+}
+
 func stageOfflineInput(ctx context.Context, ref, inputsDst string, allowLocal bool, fetch Fetcher) (string, error) {
 	if reSHA256.MatchString(ref) {
 		dst := filepath.Join(inputsDst, ref)
-		if _, err := os.Stat(dst); err == nil {
+		if err := refuseSymlinkTarget(dst); err != nil {
+			return "", err
+		}
+		if _, err := os.Lstat(dst); err == nil {
 			return ref, nil
 		}
 		if fetch == nil {
@@ -1151,6 +1167,9 @@ func stageOfflineInput(ctx context.Context, ref, inputsDst string, allowLocal bo
 		return "", err
 	}
 	dst := filepath.Join(inputsDst, sha)
+	if err := refuseSymlinkTarget(dst); err != nil {
+		return "", err
+	}
 	if err := copyFile(ref, dst); err != nil {
 		return "", err
 	}
@@ -1200,6 +1219,9 @@ func stageBenchFilesForSlotB(ctx context.Context, t api.TestSpec, hostCache, slo
 			}
 		}
 		dst := filepath.Join(slotBCache, bf.SHA256)
+		if err := refuseSymlinkTarget(dst); err != nil {
+			return err
+		}
 		if err := copyFile(src, dst); err != nil {
 			return err
 		}

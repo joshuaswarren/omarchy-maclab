@@ -321,6 +321,9 @@ func (c *Client) Submit(ctx context.Context, spec api.JobSpec) (*api.Job, error)
 	if spec.Mesa != nil && out.Spec.Mesa == nil {
 		return nil, fmt.Errorf("controller omitted Mesa request identity; job is not valid Mesa evidence")
 	}
+	if spec.Image != nil && out.Spec.Image == nil {
+		return nil, fmt.Errorf("controller omitted image request identity (upgrade labd before running `lab image`)")
+	}
 	return &out, nil
 }
 

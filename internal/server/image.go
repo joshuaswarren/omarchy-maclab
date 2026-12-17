@@ -61,6 +61,9 @@ func (s *Server) validateImageJob(by Person, v *dev, spec api.JobSpec, d api.Dev
 		return 400, errors.New("an A/B image job cannot be combined with kernel, source, baseline, crash, mesa, compare, performance, installed, or macos options")
 	}
 	for _, t := range spec.Tests {
+		if t.Builtin == "omarchy-m-test" {
+			return 400, fmt.Errorf("test %s: builtin omarchy-m-test is not supported in offline Slot B image runs (requires a staged lab binary)", t.Name)
+		}
 		if t.Script != "" && !reSHA.MatchString(t.Script) {
 			return 400, fmt.Errorf("test %s: script must be a 64-hex artifact sha256", t.Name)
 		}
@@ -128,6 +131,9 @@ func (r *jobRun) imageRun(ctx context.Context) (string, string) {
 	r.ev("A/B image: flashing Slot B (%s lane, run %s)", im.Source.EffectiveLane(), runID)
 	var flashRes api.ImageFlashResult
 	if err := v.call(ctx, api.CmdImageFlash, j.ID, flashArgs, imageFlashTimeout, &flashRes); err != nil {
+		if ctx.Err() != nil {
+			return api.OutcomeCanceled, "canceled during Slot B image flash"
+		}
 		if errors.Is(err, errStageUnchanged) {
 			return api.OutcomeInfra, "image flash refused: " + strings.TrimPrefix(err.Error(), api.CmdImageFlash+": ")
 		}
@@ -232,6 +238,10 @@ func (r *jobRun) imageRun(ctx context.Context) (string, string) {
 		j.Result.Logs = append(j.Result.Logs, harvestRes.Files...)
 	})
 
+	if len(harvestRes.TruncatedFiles) > 0 {
+		r.ev("A/B image: warning: harvest truncated or omitted files at cap: %s", strings.Join(harvestRes.TruncatedFiles, ", "))
+	}
+
 	if usedOOBReset {
 		return api.OutcomeCrashedOrHung, fmt.Sprintf("Slot B hung and required OOB hard reset (reached_slot_b=%v; see slotb/slotb-journal.txt)", harvestRes.ReachedSlotB)
 	}
@@ -257,6 +267,16 @@ func (r *jobRun) imageRun(ctx context.Context) (string, string) {
 	}
 	if harvestRes.Error != "" {
 		return api.OutcomeTestsFailed, "Slot B error: " + harvestRes.Error
+	}
+	if !harvestRes.BootCheckOK {
+		why := harvestRes.BootCheckOutput
+		if why == "" {
+			why = "omarchy-apple-silicon-boot-check failed or did not run"
+		}
+		return api.OutcomeTestsFailed, "Slot B boot-chain check failed: " + why
+	}
+	if !im.NoGUI && !harvestRes.DesktopReady {
+		return api.OutcomeTestsFailed, "Slot B desktop session never became ready (pass --no-gui to skip GUI wait)"
 	}
 
 	var failed []string

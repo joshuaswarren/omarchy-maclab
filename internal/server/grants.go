@@ -92,6 +92,13 @@ func artifactsIn(c api.Command) []string {
 		var a api.MesaStageArgs
 		json.Unmarshal(c.Args, &a)
 		shas = append(shas, mesaRefs(api.JobSpec{Mesa: &a.Spec})...)
+	case api.CmdImageFlash:
+		var a api.ImageFlashArgs
+		json.Unmarshal(c.Args, &a)
+		shas = append(shas, a.Source.Artifact)
+		for _, t := range a.Tests {
+			shas = append(shas, testArtifacts(t)...)
+		}
 	}
 	return slices.DeleteFunc(shas, func(sha string) bool { return !reSHA.MatchString(sha) })
 }

@@ -12,6 +12,7 @@ import (
 const (
 	slotAIsolateMkinitcpioPath = "/etc/mkinitcpio.conf.d/99-slot-a-isolate.conf"
 	slotAIsolateMkinitcpioBody = "# Managed by lab-agent ab-prep: isolate Slot A from Slot B's stock OMARCHY_BOOT UUID.\nHOOKS=(${HOOKS[@]/omarchy-mac-encrypt/})\n"
+	slotAPendingRebuildPath    = "/var/lib/maclab/ab-prep-pending-rebuild"
 
 	slotADefaultESPUUID  = "4F4D-58A1"
 	slotADefaultESPFATID = "4f4d58a1"
@@ -127,7 +128,10 @@ func inspectSlotAFromParts(rootDir string, parts []lsblkDevice) *ABPrepStatus {
 	}
 
 	dropinPath := filepath.Join(rootDir, strings.TrimPrefix(slotAIsolateMkinitcpioPath, "/"))
-	if b, err := os.ReadFile(dropinPath); err == nil && strings.Contains(string(b), "omarchy-mac-encrypt") {
+	pendingPath := filepath.Join(rootDir, strings.TrimPrefix(slotAPendingRebuildPath, "/"))
+	if _, perr := os.Stat(pendingPath); perr == nil {
+		st.Problems = append(st.Problems, "Slot A initramfs/UKI rebuild is pending (limine-update did not finish; re-run `sudo lab-agent ab-prep --apply`)")
+	} else if b, err := os.ReadFile(dropinPath); err == nil && strings.Contains(string(b), "omarchy-mac-encrypt") {
 		st.MkinitcpioIsolated = true
 	} else {
 		st.Problems = append(st.Problems, fmt.Sprintf("%s is missing (Slot A initramfs still includes omarchy-mac-encrypt)", slotAIsolateMkinitcpioPath))
@@ -280,11 +284,25 @@ func PrepSlotA(ctx context.Context, o ABPrepOptions) (*ABPrepStatus, error) {
 		return st, fmt.Errorf("ab-prep --apply must run as root")
 	}
 
+	pendingPath := filepath.Join(rootDir, strings.TrimPrefix(slotAPendingRebuildPath, "/"))
 	needLimineUpdate := false
+	if _, perr := os.Stat(pendingPath); perr == nil {
+		needLimineUpdate = true
+	}
+	markRebuildPending := func() error {
+		needLimineUpdate = true
+		if err := os.MkdirAll(filepath.Dir(pendingPath), 0o755); err != nil {
+			return err
+		}
+		return replaceFile(pendingPath, []byte("pending\n"))
+	}
 
 	// 1. Write mkinitcpio drop-in stripping omarchy-mac-encrypt (keeps sd-encrypt).
-	if !st.MkinitcpioIsolated {
-		dropin := filepath.Join(rootDir, strings.TrimPrefix(slotAIsolateMkinitcpioPath, "/"))
+	dropin := filepath.Join(rootDir, strings.TrimPrefix(slotAIsolateMkinitcpioPath, "/"))
+	if b, rerr := os.ReadFile(dropin); rerr != nil || !strings.Contains(string(b), "omarchy-mac-encrypt") {
+		if err := markRebuildPending(); err != nil {
+			return st, fmt.Errorf("record pending rebuild state: %w", err)
+		}
 		if err := os.MkdirAll(filepath.Dir(dropin), 0o755); err != nil {
 			return st, err
 		}
@@ -292,7 +310,6 @@ func PrepSlotA(ctx context.Context, o ABPrepOptions) (*ABPrepStatus, error) {
 			return st, fmt.Errorf("write %s: %w", dropin, err)
 		}
 		say("wrote %s", slotAIsolateMkinitcpioPath)
-		needLimineUpdate = true
 	}
 
 	fstabPath := filepath.Join(rootDir, "etc/fstab")
@@ -316,11 +333,13 @@ func PrepSlotA(ctx context.Context, o ABPrepOptions) (*ABPrepStatus, error) {
 	// partitions already relabeled in an earlier partial run.
 	if b, err := os.ReadFile(fstabPath); err == nil {
 		if healed, changed := ReconcileFstab(string(b), st); changed {
+			if err := markRebuildPending(); err != nil {
+				return st, fmt.Errorf("record pending rebuild state: %w", err)
+			}
 			if err := replaceFile(fstabPath, []byte(healed)); err != nil {
 				return st, fmt.Errorf("reconcile %s: %w", fstabPath, err)
 			}
 			say("reconciled drifted UUIDs in %s", fstabPath)
-			needLimineUpdate = true
 		}
 	} else {
 		return st, fmt.Errorf("read %s: %w", fstabPath, err)
@@ -349,7 +368,9 @@ func PrepSlotA(ctx context.Context, o ABPrepOptions) (*ABPrepStatus, error) {
 		if err := updateFstab(OmarchyStockESPUUID, slotADefaultESPUUID); err != nil {
 			return st, err
 		}
-		needLimineUpdate = true
+		if err := markRebuildPending(); err != nil {
+			return st, fmt.Errorf("record pending rebuild state: %w", err)
+		}
 	}
 
 	// 3. Re-UUID /boot if it still has stock Omarchy Boot UUID. Run e2fsck -f -p
@@ -399,7 +420,9 @@ func PrepSlotA(ctx context.Context, o ABPrepOptions) (*ABPrepStatus, error) {
 		if err := updateFstab(OmarchyStockBootUUID, slotADefaultBootUUID); err != nil {
 			return st, err
 		}
-		needLimineUpdate = true
+		if err := markRebuildPending(); err != nil {
+			return st, fmt.Errorf("record pending rebuild state: %w", err)
+		}
 	}
 
 	if needLimineUpdate {
@@ -414,8 +437,9 @@ func PrepSlotA(ctx context.Context, o ABPrepOptions) (*ABPrepStatus, error) {
 			}
 			say("limine-update complete")
 		} else {
-			say("warning: limine-update not found on PATH; rebuild Slot A initramfs manually")
+			return st, fmt.Errorf("limine-update not found on PATH; Slot A initramfs/UKI rebuild could not run")
 		}
+		_ = os.Remove(pendingPath)
 	}
 
 	updated, err := inspect(ctx)

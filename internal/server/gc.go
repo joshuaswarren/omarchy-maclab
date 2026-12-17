@@ -219,10 +219,13 @@ WHERE name GLOB 'release-*' AND json_extract(data, '$.release') != '' AND json_e
 	}
 }
 
-// specRefs is every artifact a job needs: its kernel, its Mesa packages, and
-// each test's script and payload files.
+// specRefs is every artifact a job needs: its kernel, its Mesa packages, its
+// uploaded A/B OS image artifact, and each test's script and payload files.
 func specRefs(spec api.JobSpec) []string {
 	refs := append([]string{spec.Kernel}, mesaRefs(spec)...)
+	if spec.Image != nil && spec.Image.Source.Artifact != "" {
+		refs = append(refs, spec.Image.Source.Artifact)
+	}
 	for _, t := range spec.Tests {
 		refs = append(refs, t.Script)
 		for _, p := range t.Payload {

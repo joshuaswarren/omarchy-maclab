@@ -24,6 +24,7 @@ const (
 	maxHarvestFileBytes      = 32 << 20  // 32 MiB cap per file under @log/maclab-ab/
 	maxHarvestTotalBytes     = 128 << 20 // 128 MiB cap across all copied @log/maclab-ab/ files
 	maxHarvestFiles          = 500       // max files copied from @log/maclab-ab/
+	maxHarvestEntries        = 2000      // max total entries (files + dirs) visited under @log/maclab-ab/
 )
 
 var errNotRegularFile = errors.New("not a regular file")
@@ -41,6 +42,7 @@ type ABHarvester struct {
 	MaxTotalBytes   int64
 	MaxJournalBytes int64
 	MaxFiles        int
+	MaxEntries      int
 
 	// Injectable hooks for unit tests.
 	PartDev       func(partUUID string) string
@@ -126,13 +128,21 @@ func (h *ABHarvester) maxFiles() int {
 	return maxHarvestFiles
 }
 
-func (h *ABHarvester) readJournal(ctx context.Context, journalDir string) ([]byte, error) {
+func (h *ABHarvester) maxEntries() int {
+	if h.MaxEntries > 0 {
+		return h.MaxEntries
+	}
+	return maxHarvestEntries
+}
+
+func (h *ABHarvester) readJournal(ctx context.Context, journalDir string) ([]byte, bool, error) {
 	if h.ReadJournal != nil {
 		out, err := h.ReadJournal(ctx, journalDir)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		return capBytes(out, h.maxJournalBytes()), nil
+		capped, trunc := capBytes(out, h.maxJournalBytes())
+		return capped, trunc, nil
 	}
 	cmd := exec.CommandContext(ctx, "journalctl", "-D", journalDir, "--no-pager")
 	buf := &cappedBuffer{limit: h.maxJournalBytes()}
@@ -141,9 +151,9 @@ func (h *ABHarvester) readJournal(ctx context.Context, journalDir string) ([]byt
 	err := cmd.Run()
 	out := buf.Bytes()
 	if err != nil && len(out) == 0 {
-		return nil, err
+		return nil, false, err
 	}
-	return out, nil
+	return out, buf.truncated, nil
 }
 
 // Harvest mounts Slot B's `@log` read-only, copies artifacts into outDir, and
@@ -241,16 +251,22 @@ func (h *ABHarvester) Harvest(ctx context.Context, wantRunID, outDir string) (*a
 	// 3. Copy bounded regular files only from @log/maclab-ab/ into outDir (never copy
 	//    symlinks, which uploadDir would otherwise follow on Slot A).
 	var copyErrs []string
+	var truncated []string
 	if outDir != "" {
 		if abDirOK {
-			if cerr := copyRegularDirTreeCapped(abDir, outDir, h.maxFileBytes(), h.maxTotalBytes(), h.maxFiles()); cerr != nil {
+			truncTree, omitted, cerr := copyRegularDirTreeCapped(ctx, abDir, outDir, h.maxFileBytes(), h.maxTotalBytes(), h.maxFiles(), h.maxEntries())
+			truncated = append(truncated, truncTree...)
+			if omitted {
+				truncated = append(truncated, "<omitted: harvest cap reached>")
+			}
+			if cerr != nil {
 				copyErrs = append(copyErrs, fmt.Sprintf("copy @log/maclab-ab: %v", cerr))
 			}
 		}
 		// Copy omarchy-mac-first-boot.log if it is a regular file (bounded, never follow symlinks).
 		fbLog := filepath.Join(mnt, "omarchy-mac-first-boot.log")
 		fbLimit := min(maxHarvestFirstBootBytes, h.maxFileBytes())
-		if _, cerr := copyRegularFileCapped(fbLog, filepath.Join(outDir, "omarchy-mac-first-boot.log"), fbLimit); cerr != nil && !os.IsNotExist(cerr) {
+		if _, fbTrunc, cerr := copyRegularFileCapped(fbLog, filepath.Join(outDir, "omarchy-mac-first-boot.log"), fbLimit); cerr != nil && !os.IsNotExist(cerr) {
 			if errors.Is(cerr, errNotRegularFile) {
 				if h.Log != nil {
 					h.Log("warning: skipping non-regular omarchy-mac-first-boot.log: %v", cerr)
@@ -258,6 +274,8 @@ func (h *ABHarvester) Harvest(ctx context.Context, wantRunID, outDir string) (*a
 			} else {
 				copyErrs = append(copyErrs, fmt.Sprintf("copy omarchy-mac-first-boot.log: %v", cerr))
 			}
+		} else if cerr == nil && fbTrunc {
+			truncated = append(truncated, "omarchy-mac-first-boot.log")
 		}
 	}
 
@@ -266,9 +284,12 @@ func (h *ABHarvester) Harvest(ctx context.Context, wantRunID, outDir string) (*a
 	journalDir := filepath.Join(mnt, "journal")
 	if st, jstErr := os.Lstat(journalDir); jstErr == nil && st.Mode()&os.ModeSymlink == 0 && st.IsDir() {
 		if ents, jerr := os.ReadDir(journalDir); jerr == nil && len(ents) > 0 {
-			if jout, rerr := h.readJournal(ctx, journalDir); rerr == nil && len(strings.TrimSpace(string(jout))) > 0 {
+			if jout, jtrunc, rerr := h.readJournal(ctx, journalDir); rerr == nil && len(strings.TrimSpace(string(jout))) > 0 {
 				if !staleRun {
 					res.ReachedSlotB = true
+				}
+				if jtrunc {
+					truncated = append(truncated, "slotb-journal.txt")
 				}
 				if outDir != "" {
 					if werr := os.WriteFile(filepath.Join(outDir, "slotb-journal.txt"), jout, 0o644); werr != nil {
@@ -284,6 +305,10 @@ func (h *ABHarvester) Harvest(ctx context.Context, wantRunID, outDir string) (*a
 			h.Log("error: harvest copy errors: %s", msg)
 		}
 		return nil, fmt.Errorf("harvest copy error: %s", msg)
+	}
+	if len(truncated) > 0 {
+		sort.Strings(truncated)
+		res.TruncatedFiles = truncated
 	}
 
 	if !res.ReachedSlotB && res.Error == "" {
@@ -351,87 +376,114 @@ func (c *cappedBuffer) Bytes() []byte {
 	return b
 }
 
-func capBytes(b []byte, limit int64) []byte {
+func capBytes(b []byte, limit int64) ([]byte, bool) {
 	if limit <= 0 || int64(len(b)) <= limit {
-		return b
+		return b, false
 	}
 	out := append([]byte(nil), b[:limit]...)
-	return append(out, []byte("\n... [truncated at harvest journal limit]\n")...)
+	return append(out, []byte("\n... [truncated at harvest journal limit]\n")...), true
 }
 
-func copyRegularFileCapped(src, dst string, limit int64) (int64, error) {
+func copyRegularFileCapped(src, dst string, limit int64) (int64, bool, error) {
 	st, err := os.Lstat(src)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() {
-		return 0, fmt.Errorf("%s is %w", filepath.Base(src), errNotRegularFile)
+		return 0, false, fmt.Errorf("%s is %w", filepath.Base(src), errNotRegularFile)
 	}
 	in, err := os.Open(src)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	defer in.Close()
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, st.Mode().Perm()&0o644)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	n, cerr := io.Copy(out, io.LimitReader(in, limit))
+	truncated := st.Size() > limit
+	if !truncated && cerr == nil {
+		var extra [1]byte
+		if k, _ := in.Read(extra[:]); k > 0 {
+			truncated = true
+		}
+	}
 	clerr := out.Close()
 	if cerr != nil {
-		return n, cerr
+		return n, truncated, cerr
 	}
-	return n, clerr
+	return n, truncated, clerr
 }
 
 // copyRegularDirTreeCapped copies only regular files and real subdirectories
-// from src into dst, skipping symlinks and special files and enforcing
-// per-file, total-byte, and total-file caps.
-func copyRegularDirTreeCapped(src, dst string, maxFile, maxTotal int64, maxFiles int) error {
+// from src into dst, skipping symlinks and special files, enforcing per-file,
+// total-byte, total-file, and total-entry caps, honoring ctx cancellation, and
+// reporting truncated file paths and whether remaining entries were omitted.
+func copyRegularDirTreeCapped(ctx context.Context, src, dst string, maxFile, maxTotal int64, maxFiles, maxEntries int) (truncated []string, omitted bool, err error) {
 	var totalBytes int64
 	var fileCount int
-	return filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
+	var entryCount int
+	err = filepath.WalkDir(src, func(p string, d os.DirEntry, werr error) error {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		if werr != nil {
+			return werr
 		}
 		if d.Type()&os.ModeSymlink != 0 {
 			return nil
 		}
-		rel, err := filepath.Rel(src, p)
-		if err != nil {
-			return err
+		rel, rerr := filepath.Rel(src, p)
+		if rerr != nil {
+			return rerr
+		}
+		if rel == "." {
+			return nil
+		}
+		entryCount++
+		if maxEntries > 0 && entryCount > maxEntries {
+			omitted = true
+			return filepath.SkipAll
+		}
+		if maxFiles > 0 && fileCount >= maxFiles {
+			omitted = true
+			return filepath.SkipAll
+		}
+		if maxTotal > 0 && totalBytes >= maxTotal {
+			omitted = true
+			return filepath.SkipAll
 		}
 		target := filepath.Join(dst, rel)
 		if d.IsDir() {
 			return os.MkdirAll(target, 0o755)
-		}
-		if maxFiles > 0 && fileCount >= maxFiles {
-			return nil
-		}
-		if maxTotal > 0 && totalBytes >= maxTotal {
-			return nil
 		}
 		limit := maxFile
 		if maxTotal > 0 && maxTotal-totalBytes < limit {
 			limit = maxTotal - totalBytes
 		}
 		if limit <= 0 {
-			return nil
+			omitted = true
+			return filepath.SkipAll
 		}
-		n, cerr := copyRegularFileCapped(p, target, limit)
+		n, wasTrunc, cerr := copyRegularFileCapped(p, target, limit)
 		if cerr != nil {
 			if st, lerr := os.Lstat(p); lerr == nil && (st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular()) {
 				return nil
 			}
 			return cerr
 		}
+		if wasTrunc {
+			truncated = append(truncated, filepath.ToSlash(rel))
+		}
 		totalBytes += n
 		fileCount++
 		return nil
 	})
+	return truncated, omitted, err
 }
 
 func collectRelativeFiles(dir string) []string {

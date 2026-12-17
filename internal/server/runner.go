@@ -371,6 +371,9 @@ func (s *Server) runJobAsked(ctx context.Context, v *dev, j *api.Job, c *jobCanc
 		if v.updating != nil {
 			return fmt.Sprintf("waiting: %s's %s", v.d.Name, agentBeingUpdated)
 		}
+		if v.flashAway {
+			return fmt.Sprintf("waiting: previous A/B image flash on %s is still finishing", v.d.Name)
+		}
 		if needs != "" && v.d.Limited && v.d.AccessLevel == api.AccessFull {
 			// lab-agent, which knows nothing of the site, would run it.
 			return fmt.Sprintf("%s is limited to Access level Qualification by its Volunteer, which allows no %s, until they remove the limit", v.d.Name, needs)
