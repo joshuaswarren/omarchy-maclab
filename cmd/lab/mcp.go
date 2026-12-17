@@ -275,7 +275,7 @@ func newMCP(c *client.Client) *mcp.Server {
 		RunDeadlineSec         int      `json:"run_deadline_sec,omitempty" jsonschema:"hard safety ceiling in seconds before Slot B forces reboot (default 900)"`
 		WatchdogOpenTimeoutSec int      `json:"watchdog_open_timeout_sec,omitempty" jsonschema:"watchdog.open_timeout seconds appended to Slot B limine.conf (default 180)"`
 		ForceStub              bool     `json:"force_stub,omitempty" jsonschema:"bypass Slot B stub supported_fw compatibility check (bring-up hardware)"`
-		AllowNoOOB             bool     `json:"allow_no_oob,omitempty" jsonschema:"allow flashing an uncabled Lab-owned Mac without an oobd Sighting"`
+		AllowNoOOB             bool     `json:"allow_no_oob,omitempty" jsonschema:"allow flashing an uncabled Lab-owned Mac without an oobd Sighting (pre-apple_wdt hangs need a manual power cycle)"`
 		CopyWiFi               bool     `json:"copy_wifi,omitempty" jsonschema:"copy NetworkManager Wi-Fi profiles (never labd secrets) to Slot B"`
 		NoGUI                  bool     `json:"no_gui,omitempty" jsonschema:"skip disposable GUI user provisioning on Slot B"`
 		WaitSec                int      `json:"wait_sec,omitempty" jsonschema:"seconds to wait before returning (0 returns queued job immediately)"`

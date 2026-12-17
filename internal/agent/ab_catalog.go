@@ -122,27 +122,20 @@ func VerifyCatalogEnvelope(data []byte, pubKey ed25519.PublicKey) (*SignedCatalo
 }
 
 // SelectCatalogModel picks the enabled catalog entry matching deviceID (e.g.
-// "apple,j815"). If not listed and allowFallback is true (--force-stub on
-// bring-up hardware), returns the first enabled model carrying a unified payload.
-func SelectCatalogModel(cat *SignedCatalog, deviceID string, allowFallback bool) (*CatalogModel, bool, error) {
+// "apple,j815"). It never silently substitutes another model's entry; unlisted
+// bring-up hardware must specify an explicit --image-url + --sha256 or --image-file.
+func SelectCatalogModel(cat *SignedCatalog, deviceID string) (*CatalogModel, error) {
 	want := strings.ToLower(strings.TrimSpace(deviceID))
-	var firstEnabled *CatalogModel
 	for i := range cat.Models {
 		m := &cat.Models[i]
 		if !strings.EqualFold(m.Status, "enabled") {
 			continue
 		}
-		if firstEnabled == nil {
-			firstEnabled = m
-		}
 		if strings.EqualFold(m.DeviceIdentifier, want) {
-			return m, false, nil
+			return m, nil
 		}
 	}
-	if allowFallback && firstEnabled != nil {
-		return firstEnabled, true, nil
-	}
-	return nil, false, fmt.Errorf("device %q is not enabled in %s catalog (pass --force-stub or --url+--sha256 for bring-up hardware)", deviceID, cat.Channel)
+	return nil, fmt.Errorf("device %q is not enabled in %s catalog (pass --image-url + --sha256 or --image-file explicitly for bring-up hardware)", deviceID, cat.Channel)
 }
 
 type installerDataDoc struct {
@@ -176,7 +169,6 @@ type ResolvedImage struct {
 	Lane             string
 	EvidenceRevision string
 	SupportedFW      []string
-	CatalogFallback  bool
 }
 
 // ImageCache manages verified OS image zip downloads on Slot A.
@@ -229,7 +221,7 @@ func trimSHA256Prefix(digest string) string {
 }
 
 // Resolve ensures the requested ImageSource is present on disk and SHA-256 verified.
-func (c *ImageCache) Resolve(ctx context.Context, src api.ImageSource, deviceID string, forceStub bool, fetch Fetcher) (*ResolvedImage, error) {
+func (c *ImageCache) Resolve(ctx context.Context, src api.ImageSource, deviceID string, fetch Fetcher) (*ResolvedImage, error) {
 	if err := src.Validate(true); err != nil {
 		return nil, err
 	}
@@ -284,7 +276,6 @@ func (c *ImageCache) Resolve(ctx context.Context, src api.ImageSource, deviceID 
 	}
 
 	var payloadURL, payloadSHA, metaURL, metaSHA, evidenceRev string
-	var catalogFallback bool
 
 	if src.Channel != "" {
 		urls := DefaultCatalogURLs(src.Channel)
@@ -295,11 +286,10 @@ func (c *ImageCache) Resolve(ctx context.Context, src api.ImageSource, deviceID 
 		if err != nil {
 			return nil, err
 		}
-		model, fellBack, err := SelectCatalogModel(cat, deviceID, forceStub)
+		model, err := SelectCatalogModel(cat, deviceID)
 		if err != nil {
 			return nil, err
 		}
-		catalogFallback = fellBack
 		payloadURL = model.PayloadArtifact.SourceURL
 		payloadSHA = trimSHA256Prefix(model.PayloadDigest)
 		metaURL = model.MetadataArtifact.SourceURL
@@ -334,7 +324,6 @@ func (c *ImageCache) Resolve(ctx context.Context, src api.ImageSource, deviceID 
 		Lane:             lane,
 		EvidenceRevision: evidenceRev,
 		SupportedFW:      supportedFW,
-		CatalogFallback:  catalogFallback,
 	}, nil
 }
 

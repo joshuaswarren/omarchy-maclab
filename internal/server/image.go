@@ -60,6 +60,11 @@ func (s *Server) validateImageJob(by Person, v *dev, spec api.JobSpec, d api.Dev
 		spec.InstalledManifest != "" || spec.MacOS != nil {
 		return 400, errors.New("an A/B image job cannot be combined with kernel, source, baseline, crash, mesa, compare, performance, installed, or macos options")
 	}
+	for _, t := range spec.Tests {
+		if t.Script != "" && !reSHA.MatchString(t.Script) {
+			return 400, fmt.Errorf("test %s: script must be a 64-hex artifact sha256", t.Name)
+		}
+	}
 	if err := im.Source.Validate(false); err != nil {
 		return 400, err
 	}
@@ -110,6 +115,15 @@ func (r *jobRun) imageRun(ctx context.Context) (string, string) {
 	}
 
 	r.state(api.JobStaging)
+	if im.AllowNoOOB {
+		if _, sighted := r.s.cables.of(v.snapshot().Name); !sighted {
+			if !v.snapshot().Facts.Watchdog {
+				r.ev("A/B image: warning: running with --allow-no-oob and no hardware watchdog; a hang requires a manual power cycle")
+			} else {
+				r.ev("A/B image: warning: running with --allow-no-oob; hangs before apple_wdt probes require a manual power cycle")
+			}
+		}
+	}
 	r.ev("A/B image: flashing Slot B (%s lane, run %s)", im.Source.EffectiveLane(), runID)
 	var flashRes api.ImageFlashResult
 	if err := v.call(ctx, api.CmdImageFlash, j.ID, flashArgs, imageFlashTimeout, &flashRes); err != nil {
@@ -156,13 +170,8 @@ func (r *jobRun) imageRun(ctx context.Context) (string, string) {
 			}
 			if v.noHardReset() == "" {
 				r.ev("A/B image: Slot A did not return after cancel; sending OOB hard reset")
-				if port, rerr := v.resetOOB(r.s.ctx); rerr == nil {
-					r.s.updateJob(j, func(j *api.Job) {
-						j.Result.Recovery = append(j.Result.Recovery, "oob hard reset ("+port+")")
-					})
-					if werr2 := v.waitFor(r.s.ctx, 2*r.boot+imageOOBWaitMargin, returnedToSlotA); werr2 == nil {
-						return api.OutcomeCanceled, "canceled while Slot B ran; Slot A returned after OOB hard reset"
-					}
+				if _, ok, _ := r.recoverSlotAWithOOB(r.s.ctx, returnedToSlotA); ok {
+					return api.OutcomeCanceled, "canceled while Slot B ran; Slot A returned after OOB hard reset"
 				}
 			}
 			why := "canceled while Slot B ran; Slot A did not return"
@@ -171,19 +180,16 @@ func (r *jobRun) imageRun(ctx context.Context) (string, string) {
 		}
 		if v.noHardReset() == "" {
 			r.ev("A/B image: Slot A did not return within %s; sending OOB hard reset to return to Slot A", waitBudget)
-			if port, rerr := v.resetOOB(ctx); rerr == nil {
+			port, ok, rerr := r.recoverSlotAWithOOB(ctx, returnedToSlotA)
+			if ok {
 				usedOOBReset = true
-				r.s.updateJob(j, func(j *api.Job) {
-					j.Result.Recovery = append(j.Result.Recovery, "oob hard reset ("+port+")")
-				})
-				if werr := v.waitFor(ctx, 2*r.boot+imageOOBWaitMargin, returnedToSlotA); werr != nil {
-					why := fmt.Sprintf("Slot A did not return even after OOB hard reset (%s): %v", port, werr)
-					v.setState(api.StateNeedsHands, why)
-					return api.OutcomeLostContact, why
-				}
-			} else {
+			} else if rerr != nil {
 				r.ev("A/B image: OOB hard reset failed: %v", rerr)
 				why := "Slot A did not return from Slot B and OOB hard reset failed: " + rerr.Error()
+				v.setState(api.StateNeedsHands, why)
+				return api.OutcomeLostContact, why
+			} else {
+				why := fmt.Sprintf("Slot A did not return even after OOB hard reset (%s)", port)
 				v.setState(api.StateNeedsHands, why)
 				return api.OutcomeLostContact, why
 			}
@@ -258,4 +264,37 @@ func (r *jobRun) imageRun(ctx context.Context) (string, string) {
 	}
 	return api.OutcomePass, fmt.Sprintf("Slot B %s image passed (%s, %d test(s), desktop_ready=%v, boot_check=%v)",
 		flashRes.Lane, harvestRes.Kernel, len(harvestRes.Tests), harvestRes.DesktopReady, harvestRes.BootCheckOK)
+}
+
+// recoverSlotAWithOOB sends up to two OOB hard resets to return the Mac to Slot A.
+// If Slot A hung before iBoot consumed the asahi-bless --next one-shot, the
+// first hard reset consumes the one-shot and boots Slot B; if Slot A does not
+// return within the first reset wait, a second hard reset is guaranteed to boot
+// Slot A's persistent default.
+func (r *jobRun) recoverSlotAWithOOB(ctx context.Context, returnedToSlotA func() bool) (port string, ok bool, resetErr error) {
+	v, j := r.v, r.j
+	for attempt := 1; attempt <= 2; attempt++ {
+		p, err := v.resetOOB(ctx)
+		if err != nil {
+			return port, false, err
+		}
+		port = p
+		note := fmt.Sprintf("oob hard reset (%s)", port)
+		if attempt > 1 {
+			note = fmt.Sprintf("oob hard reset #%d (%s, clearing unspent one-shot)", attempt, port)
+		}
+		r.s.updateJob(j, func(j *api.Job) {
+			j.Result.Recovery = append(j.Result.Recovery, note)
+		})
+		if werr := v.waitFor(ctx, 2*r.boot+imageOOBWaitMargin, returnedToSlotA); werr == nil {
+			return port, true, nil
+		}
+		if ctx.Err() != nil {
+			return port, false, ctx.Err()
+		}
+		if attempt == 1 {
+			r.ev("A/B image: Slot A did not return after first OOB hard reset (one-shot may have been unspent); sending second OOB hard reset")
+		}
+	}
+	return port, false, nil
 }

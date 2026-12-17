@@ -41,12 +41,14 @@ func RunABDeadline(ctx context.Context, specPath string) error {
 	wdCtx, wdCancel := context.WithCancel(ctx)
 	defer wdCancel()
 
-	// Try to open /dev/watchdog0 for up to 30s so apple_wdt is kept fed while
-	// PID 1 is healthy and within the run's hard ceiling.
+	// Keep trying to open /dev/watchdog0 until the deadline or cancellation so
+	// apple_wdt is picked up even if it probes later than 30s into first boot.
+	// Note: watchdog.open_timeout only protects once apple_wdt probes; earlier
+	// Stage 2 or pre-driver hangs require an oobd hard reset or manual power cycle.
 	go func() {
 		var w ioWriterCloser
-		for i := 0; i < 30; i++ {
-			if ctx.Err() != nil {
+		for {
+			if wdCtx.Err() != nil {
 				return
 			}
 			f, oerr := sys.OpenWatchdog()
@@ -65,7 +67,7 @@ func RunABDeadline(ctx context.Context, specPath string) error {
 				return
 			}
 			select {
-			case <-ctx.Done():
+			case <-wdCtx.Done():
 				return
 			case <-time.After(time.Second):
 			}

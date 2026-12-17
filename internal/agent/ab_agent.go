@@ -71,26 +71,32 @@ func (a *Agent) imageFlash(ctx context.Context, c api.Command, fetch Fetcher) (a
 }
 
 // imageFlashAfterAck mirrors labBootAfterAck: it arms `asahi-bless --next` for
-// Slot B right before reporting success to labd, re-blesses Slot A if labd
-// already gave up (dropped/Forgotten), and cancels the one-shot if Reboot fails.
+// Slot B right before reporting success to labd, re-arms right before reboot,
+// re-blesses Slot A if labd already gave up (dropped/Forgotten), and cancels
+// the one-shot if re-arm or Reboot fails.
 func (a *Agent) imageFlashAfterAck(im abImager, slotBIndex string) *afterAck {
 	cancelNext := func() {
 		if cerr := im.CancelImageNext(context.Background()); cerr != nil {
 			a.log.Printf("cancelling Slot B one-shot boot: %v", cerr)
 		}
 	}
+	rearm := func() error {
+		if err := im.ArmImageNext(context.Background(), slotBIndex); err != nil {
+			cancelNext()
+			return fmt.Errorf("arming Slot B one-shot boot: %w", err)
+		}
+		return nil
+	}
 	return &afterAck{
-		check: func() error {
-			if err := im.ArmImageNext(context.Background(), slotBIndex); err != nil {
-				cancelNext()
-				return fmt.Errorf("arming Slot B one-shot boot: %w", err)
-			}
-			return nil
-		},
+		check: rearm,
 		dropped: func() {
 			cancelNext()
 		},
 		run: func() {
+			if err := rearm(); err != nil {
+				a.log.Printf("not rebooting into Slot B: %v", err)
+				return
+			}
 			a.log.Printf("rebooting")
 			if err := a.sys.Reboot(); err != nil {
 				a.log.Printf("reboot: %v", err)

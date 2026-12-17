@@ -21,9 +21,10 @@ type SimImageBehavior struct {
 	CancelErr       error
 	ArmCalls        int
 	CancelCalls     int
-	SlotBNext       bool          // true while Slot B one-shot is armed
-	SlotBHang       bool          // when true, booting Slot B hangs until PowerCycle()
-	SlotBEntered    chan struct{} // if non-nil, closed once Slot B starts booting
+	SlotBNext        bool          // true while Slot B one-shot is armed
+	SlotBHang        bool          // when true, booting Slot B hangs until PowerCycle()
+	SlotBUnspentOnce bool          // when true, first boot hangs before iBoot consumes SlotBNext
+	SlotBEntered     chan struct{} // if non-nil, closed once Slot B starts booting
 	SlotBReturnGate chan struct{} // if non-nil, Slot B stays offline until closed or PowerCycle()
 	Harvest         *api.ImageHarvestResult
 	HarvestErr      error
@@ -84,6 +85,13 @@ func (s *Sim) slotBBoot(gen int) bool {
 	if b == nil || !b.SlotBNext || gen != s.gen {
 		s.mu.Unlock()
 		return false
+	}
+	if b.SlotBUnspentOnce {
+		// Simulate Slot A hanging before iBoot runs, leaving SlotBNext unspent
+		// so the first OOB hard reset will consume SlotBNext and boot Slot B.
+		b.SlotBUnspentOnce = false
+		s.mu.Unlock()
+		return true
 	}
 	b.SlotBNext = false // one-shot cleared by iBoot before booting Slot B
 	hang := b.SlotBHang

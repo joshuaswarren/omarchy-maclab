@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -143,7 +144,9 @@ func newFakeABEnv(t *testing.T, stubVersion string) *fakeABEnv {
 	_ = os.WriteFile(filepath.Join(e.slotBRoot, "var/lib/omarchy/provisioning/pending"), []byte("1\n"), 0o644)
 
 	_ = os.MkdirAll(e.wifiDir, 0o700)
-	_ = os.WriteFile(filepath.Join(e.wifiDir, "lab.nmconnection"), []byte("[connection]\nid=lab\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(e.wifiDir, "lab.nmconnection"), []byte("[connection]\nid=lab\ntype=wifi\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(e.wifiDir, "corp-wg.nmconnection"), []byte("[connection]\nid=corp-wg\ntype=wireguard\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(e.wifiDir, "office-vpn.nmconnection"), []byte("[connection]\nid=office-vpn\ntype=vpn\n"), 0o600)
 	_ = os.WriteFile(e.selfBin, []byte("#!/bin/sh\necho fake-agent\n"), 0o755)
 
 	e.zipPath, e.zipSHA = makeFakeImageZip(t, dir, map[string][]byte{
@@ -211,14 +214,24 @@ func (e *fakeABEnv) flasher() *ABFlasher {
 			return nil
 		},
 		Unmount: func(ctx context.Context, target string) error {
-			// Persist writes back to fakeBacking when mounted rw.
+			// Persist writes back to fakeBacking when mounted rw, then empty the
+			// mountpoint dir (simulating kernel umount exposing the empty dir).
 			if _, err := os.Stat(filepath.Join(target, "asahi")); err == nil && strings.Contains(target, "esp-rw") {
 				_ = os.RemoveAll(e.espDir)
-				return copyDirTree(target, e.espDir)
+				if err := copyDirTree(target, e.espDir); err != nil {
+					return err
+				}
 			}
 			if strings.Contains(target, "ab-root") {
 				_ = os.RemoveAll(e.slotBRoot)
-				return copyDirTree(target, e.slotBRoot)
+				if err := copyDirTree(target, e.slotBRoot); err != nil {
+					return err
+				}
+			}
+			if ents, err := os.ReadDir(target); err == nil {
+				for _, ent := range ents {
+					_ = os.RemoveAll(filepath.Join(target, ent.Name()))
+				}
 			}
 			return nil
 		},
@@ -301,6 +314,11 @@ func TestABFlasherEndToEnd(t *testing.T) {
 	if st, err := os.Stat(wifiCopy); err != nil || st.Mode().Perm() != 0o600 {
 		t.Errorf("Wi-Fi profile not copied with mode 0600: %v", err)
 	}
+	for _, vpn := range []string{"corp-wg.nmconnection", "office-vpn.nmconnection"} {
+		if _, err := os.Stat(filepath.Join(env.slotBRoot, "etc/NetworkManager/system-connections", vpn)); !os.IsNotExist(err) {
+			t.Errorf("non-Wi-Fi profile %s must NEVER be copied onto Slot B", vpn)
+		}
+	}
 	for _, unit := range []string{"maclab-ab-deadline.service", "maclab-ab-provision.service", "maclab-ab-runner.service"} {
 		if _, err := os.Stat(filepath.Join(env.slotBRoot, "etc/systemd/system", unit)); err != nil {
 			t.Errorf("missing Slot B systemd unit %s: %v", unit, err)
@@ -354,6 +372,20 @@ func TestABFlasherSafetyRefusalsLeaveDiskUntouched(t *testing.T) {
 		}, nil)
 		if err == nil || !strings.Contains(err.Error(), "stub_vgid") {
 			t.Fatalf("expected stub_vgid mismatch refusal, got %v", err)
+		}
+	})
+
+	t.Run("missing or empty vendorfw preflight refused", func(t *testing.T) {
+		env := newFakeABEnv(t, "26.6.2")
+		_ = os.RemoveAll(filepath.Join(env.espDir, "vendorfw"))
+		_, err := env.flasher().Flash(context.Background(), "", api.ImageFlashArgs{
+			Source: api.ImageSource{LocalPath: env.zipPath, SHA256: env.zipSHA},
+		}, nil)
+		if err == nil || !errors.Is(err, errStageUnchanged) || !strings.Contains(err.Error(), "missing required firmware directory vendorfw/") {
+			t.Fatalf("expected stageUnchanged missing vendorfw preflight refusal, got %v", err)
+		}
+		if _, serr := os.Stat(filepath.Join(env.espDir, "stale.txt")); serr != nil {
+			t.Error("ESP must remain untouched on preflight refusal")
 		}
 	})
 
@@ -578,6 +610,128 @@ func TestABFlasherSafetyRefusalsLeaveDiskUntouched(t *testing.T) {
 		}
 		if env.blessedTo != "2" {
 			t.Fatalf("CancelSlotBNext blessedTo=%q, want 2 (Slot A)", env.blessedTo)
+		}
+	})
+
+	t.Run("daemon mode refuses non-sha256 local Script path", func(t *testing.T) {
+		env := newFakeABEnv(t, "26.6.2")
+		fl := env.flasher()
+		fl.AllowLocal = false
+		secretFile := filepath.Join(t.TempDir(), "agent.json")
+		_ = os.WriteFile(secretFile, []byte(`{"secret":"do-not-leak"}`), 0o600)
+		zipBytes, _ := os.ReadFile(env.zipPath)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Write(zipBytes)
+		}))
+		defer srv.Close()
+		fl.Cache = &ImageCache{Dir: t.TempDir(), Client: srv.Client()}
+
+		_, err := fl.Flash(context.Background(), "job-sec", api.ImageFlashArgs{
+			Source: api.ImageSource{Artifact: env.zipSHA},
+			Tests:  []api.TestSpec{{Name: "exfil", Script: secretFile}},
+		}, func(ctx context.Context, sha, dst string) error {
+			return os.WriteFile(dst, zipBytes, 0o644)
+		})
+		if err == nil || !errors.Is(err, errStageUnchanged) || !strings.Contains(err.Error(), "64-hex sha256") {
+			t.Fatalf("expected stageUnchanged non-sha256 Script refusal in daemon mode, got %v", err)
+		}
+		if b, _ := os.ReadFile(env.bootFile); string(b) != "old-boot" {
+			t.Error("boot partition must remain untouched when daemon rejects non-sha256 Script")
+		}
+	})
+
+	t.Run("unmount EBUSY never wipes mounted Slot B ESP contents", func(t *testing.T) {
+		env := newFakeABEnv(t, "26.6.2")
+		fl := env.flasher()
+		var mountedESP string
+		origUnmount := fl.Unmount
+		fl.Unmount = func(ctx context.Context, target string) error {
+			if strings.Contains(target, "esp-rw") {
+				mountedESP = target
+				return errors.New("umount: target is busy")
+			}
+			return origUnmount(ctx, target)
+		}
+		_, err := fl.Flash(context.Background(), "", api.ImageFlashArgs{
+			Source: api.ImageSource{LocalPath: env.zipPath, SHA256: env.zipSHA},
+		}, nil)
+		if err == nil || !strings.Contains(err.Error(), "target is busy") {
+			t.Fatalf("expected EBUSY unmount error, got %v", err)
+		}
+		defer os.RemoveAll(mountedESP)
+		if _, serr := os.Stat(filepath.Join(mountedESP, "asahi/stub_info.json")); serr != nil {
+			t.Fatalf("asahi/stub_info.json was wiped after failed unmount: %v", serr)
+		}
+		if _, serr := os.Stat(filepath.Join(mountedESP, "vendorfw/firmware.tar")); serr != nil {
+			t.Fatalf("vendorfw/firmware.tar was wiped after failed unmount: %v", serr)
+		}
+	})
+
+	t.Run("re-checks mount state right before writing boot.img", func(t *testing.T) {
+		env := newFakeABEnv(t, "26.6.2")
+		fl := env.flasher()
+		bootChecks := 0
+		fl.CheckMounted = func(pu string) (bool, string, error) {
+			if pu == env.cfg.BootPartUUID {
+				bootChecks++
+				// Initial check (1) and pre-ESP check (2) pass; pre-boot.img check (3) sees a late mount.
+				if bootChecks >= 3 {
+					return true, "/mnt/late-mount", nil
+				}
+			}
+			return false, "", nil
+		}
+		_, err := fl.Flash(context.Background(), "", api.ImageFlashArgs{
+			Source: api.ImageSource{LocalPath: env.zipPath, SHA256: env.zipSHA},
+		}, nil)
+		if err == nil || !strings.Contains(err.Error(), "late-mount") {
+			t.Fatalf("expected late mount refusal before boot.img write, got %v", err)
+		}
+		if b, _ := os.ReadFile(env.bootFile); string(b) != "old-boot" {
+			t.Errorf("boot partition was written despite late mount: %q", string(b))
+		}
+	})
+
+	t.Run("streamZipMemberToDevice honors canceled context", func(t *testing.T) {
+		env := newFakeABEnv(t, "26.6.2")
+		zr, err := zip.OpenReader(env.zipPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer zr.Close()
+		var bootZF *zip.File
+		for _, f := range zr.File {
+			if f.Name == "boot.img" {
+				bootZF = f
+			}
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		dst := filepath.Join(t.TempDir(), "out.img")
+		_ = os.WriteFile(dst, []byte("untouched"), 0o644)
+		if err := streamZipMemberToDevice(ctx, bootZF, dst); !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+	})
+
+	t.Run("overlay refuses absolute symlink inside Slot B @", func(t *testing.T) {
+		outside := t.TempDir()
+		slotBRoot := t.TempDir()
+		_ = os.MkdirAll(filepath.Join(slotBRoot, "etc/systemd"), 0o755)
+		if err := os.Symlink(outside, filepath.Join(slotBRoot, "etc/systemd/system")); err != nil {
+			t.Fatal(err)
+		}
+		selfBin := filepath.Join(t.TempDir(), "lab-agent")
+		_ = os.WriteFile(selfBin, []byte("bin"), 0o755)
+		err := InjectSlotBOverlay(context.Background(), slotBRoot, OverlayOptions{
+			SelfBinary: selfBin,
+			Spec:       ABRunSpec{RunID: "ab-sym"},
+		})
+		if err == nil || !strings.Contains(err.Error(), "symlink") {
+			t.Fatalf("expected symlink refusal in InjectSlotBOverlay, got %v", err)
+		}
+		if ents, _ := os.ReadDir(outside); len(ents) != 0 {
+			t.Fatalf("outside directory was modified through symlink: %v", ents)
 		}
 	})
 }

@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/omacom/omarchy-maclab/internal/api"
 )
 
 func TestComputeESPLayoutBoards(t *testing.T) {
@@ -231,6 +233,12 @@ func TestABConfigValidationAndChipPredicate(t *testing.T) {
 		t.Fatal("expected identical Slot A and Slot B index to fail")
 	}
 
+	dupB := valid
+	dupB.BootPartUUID = valid.ESPPartUUID
+	if err := dupB.Validate(); err == nil || !strings.Contains(err.Error(), "share PARTUUID") {
+		t.Fatalf("expected duplicate Slot B PARTUUID refusal, got %v", err)
+	}
+
 	if err := validateSlotBPartType("Root", valid.RootPartUUID, gptTypeLinux, gptTypeLinux); err != nil {
 		t.Fatalf("valid Linux parttype failed: %v", err)
 	}
@@ -317,13 +325,18 @@ func TestVerifyCatalogEnvelopeAndResumableCache(t *testing.T) {
 		CatalogPubKey: pub,
 	}
 
-	// Untrusted device without forceStub fails.
-	if _, err := cache.Resolve(context.Background(), apiImageSourceChannel(srv.URL+"/catalog-edge.signed.json"), "apple,j815", false, nil); err == nil {
-		t.Fatal("expected refusal for unlisted bring-up device without forceStub")
+	// Unlisted device is always refused (no silent fallback to another model's entry).
+	if _, err := cache.Resolve(context.Background(), apiImageSourceChannel(srv.URL+"/catalog-edge.signed.json"), "apple,j815", nil); err == nil {
+		t.Fatal("expected refusal for unlisted device")
+	}
+
+	// Catalog channel mismatch (requesting "stable" against an "edge"-signed catalog) must fail.
+	if _, err := cache.Resolve(context.Background(), api.ImageSource{Channel: "stable", CatalogURL: srv.URL + "/catalog-edge.signed.json"}, "apple,j313", nil); err == nil || !strings.Contains(err.Error(), "catalog channel") {
+		t.Fatalf("expected catalog channel mismatch refusal, got %v", err)
 	}
 
 	// Listed device succeeds, resumes download, parses supported_fw, and prunes oldest zip.
-	resolved, err := cache.Resolve(context.Background(), apiImageSourceChannel(srv.URL+"/catalog-edge.signed.json"), "apple,j313", false, nil)
+	resolved, err := cache.Resolve(context.Background(), apiImageSourceChannel(srv.URL+"/catalog-edge.signed.json"), "apple,j313", nil)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -335,6 +348,30 @@ func TestVerifyCatalogEnvelopeAndResumableCache(t *testing.T) {
 	}
 	if _, err := os.Stat(old2); err != nil {
 		t.Errorf("expected newer cached zip %s to remain", old2)
+	}
+
+	// Downloaded image SHA-256 mismatch must fail and delete .part.
+	wrongSHA := strings.Repeat("0", 64)
+	if _, err := cache.DownloadResumable(context.Background(), srv.URL+"/payload.zip", wrongSHA); err == nil || !strings.Contains(err.Error(), "sha256") {
+		t.Fatalf("expected download sha256 mismatch error, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cacheDir, wrongSHA+".zip.part")); !os.IsNotExist(err) {
+		t.Error("corrupt .part file must be removed after sha256 mismatch")
+	}
+
+	// Local zip SHA-256 mismatch must fail.
+	if _, err := cache.Resolve(context.Background(), api.ImageSource{LocalPath: resolved.ZipPath, SHA256: wrongSHA}, "apple,j313", nil); err == nil || !strings.Contains(err.Error(), "sha256") {
+		t.Fatalf("expected local zip sha256 mismatch error, got %v", err)
+	}
+
+	// Metadata SHA-256 mismatch must fail.
+	if _, err := cache.Resolve(context.Background(), api.ImageSource{
+		LocalPath:      resolved.ZipPath,
+		SHA256:         payloadSHA,
+		MetadataURL:    srv.URL + "/installer_data.json",
+		MetadataSHA256: wrongSHA,
+	}, "apple,j313", nil); err == nil || !strings.Contains(err.Error(), "sha256") {
+		t.Fatalf("expected metadata sha256 mismatch error, got %v", err)
 	}
 
 	// Tampered signature must fail VerifyCatalogEnvelope.
@@ -416,5 +453,94 @@ func TestABReadDTEspPartUUID(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, "aurora,efi-system-partition"), []byte("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\x00"), 0o644)
 	if got := readDTEspPartUUID(dir); got != "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" {
 		t.Fatalf("aurora precedence = %q", got)
+	}
+}
+
+func TestABPrepPartialApplyCommitsFstabHealsDriftAndFailsOnStockRoot(t *testing.T) {
+	root := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(root, "etc/mkinitcpio.conf.d"), 0o755)
+	fstabPath := filepath.Join(root, "etc/fstab")
+	origFstab := "UUID=4F4D-5801 /boot/efi vfat defaults 0 2\nUUID=4f4d5801-424f-4f54-8000-000000000001 /boot ext4 defaults 0 2\n"
+	_ = os.WriteFile(fstabPath, []byte(origFstab), 0o644)
+
+	espDone := false
+	bootDone := false
+	rootDone := false
+	inspectFn := func(ctx context.Context) (*ABPrepStatus, error) {
+		espUUID := OmarchyStockESPUUID
+		if espDone {
+			espUUID = slotADefaultESPUUID
+		}
+		bootUUID := OmarchyStockBootUUID
+		if bootDone {
+			bootUUID = slotADefaultBootUUID
+		}
+		rootUUID := OmarchyStockRootUUID
+		if rootDone {
+			rootUUID = "eb034d46-2ea7-40e4-8917-770ab150ed21"
+		}
+		parts := []lsblkDevice{
+			{Path: "/dev/nvme0n1p4", UUID: espUUID, MountPoints: []string{"/boot/efi"}},
+			{Path: "/dev/nvme0n1p5", UUID: bootUUID, MountPoints: []string{"/boot"}},
+			{Path: "/dev/nvme0n1p6", UUID: rootUUID, MountPoints: []string{"/"}},
+		}
+		return inspectSlotAFromParts(root, parts), nil
+	}
+
+	// 1. ESP relabels, then /boot relabel fails: /etc/fstab MUST already have the new ESP UUID.
+	_, err := PrepSlotA(context.Background(), ABPrepOptions{
+		RootDir: root,
+		Apply:   true,
+		IsRoot:  func() bool { return true },
+		Inspect: inspectFn,
+		RelabelESP: func(ctx context.Context, dev string) error {
+			espDone = true
+			return nil
+		},
+		RelabelBoot: func(ctx context.Context, dev string) error {
+			return os.ErrPermission
+		},
+		RunLimine: func(ctx context.Context) error { return nil },
+	})
+	if err == nil {
+		t.Fatal("expected error when /boot relabel fails")
+	}
+	b, _ := os.ReadFile(fstabPath)
+	if !strings.Contains(string(b), slotADefaultESPUUID) || strings.Contains(string(b), OmarchyStockESPUUID) {
+		t.Fatalf("ESP UUID must be committed to /etc/fstab even when /boot relabel fails:\n%s", string(b))
+	}
+
+	// 2. Simulate an older stranded /etc/fstab (ESP already isolated on disk, fstab still stock).
+	//    Re-run with /boot succeeding, but root still stock -> fstab heals AND PrepSlotA returns error (not nil).
+	_ = os.WriteFile(fstabPath, []byte(origFstab), 0o644)
+	_, err = PrepSlotA(context.Background(), ABPrepOptions{
+		RootDir: root,
+		Apply:   true,
+		IsRoot:  func() bool { return true },
+		Inspect: inspectFn,
+		RelabelBoot: func(ctx context.Context, dev string) error {
+			bootDone = true
+			return nil
+		},
+		RunLimine: func(ctx context.Context) error { return nil },
+	})
+	if err == nil || !strings.Contains(err.Error(), "not fully isolated") {
+		t.Fatalf("expected non-nil error while root FSID is still stock, got %v", err)
+	}
+	b, _ = os.ReadFile(fstabPath)
+	if fstabHasStockUUID(string(b)) {
+		t.Fatalf("drifted /etc/fstab was not self-healed on re-run:\n%s", string(b))
+	}
+
+	// 3. Once root is also isolated, PrepSlotA succeeds cleanly.
+	rootDone = true
+	st, err := PrepSlotA(context.Background(), ABPrepOptions{
+		RootDir: root,
+		Apply:   true,
+		IsRoot:  func() bool { return true },
+		Inspect: inspectFn,
+	})
+	if err != nil || !st.Isolated() {
+		t.Fatalf("expected clean isolated success, got st=%+v err=%v", st, err)
 	}
 }

@@ -674,11 +674,15 @@ func readStubInfoFromPartUUID(ctx context.Context, partUUID string) (*StubInfo, 
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(mnt)
 	dev := "/dev/disk/by-partuuid/" + strings.ToLower(partUUID)
 	if out, err := exec.CommandContext(ctx, "mount", "-o", "ro", dev, mnt).CombinedOutput(); err != nil {
+		_ = os.Remove(mnt)
 		return nil, fmt.Errorf("mount -o ro %s: %v: %s", dev, err, strings.TrimSpace(string(out)))
 	}
-	defer exec.Command("umount", mnt).Run()
+	defer func() {
+		if exec.Command("umount", mnt).Run() == nil {
+			_ = os.Remove(mnt)
+		}
+	}()
 	return ReadStubInfo(mnt)
 }

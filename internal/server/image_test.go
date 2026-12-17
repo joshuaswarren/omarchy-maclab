@@ -105,6 +105,21 @@ func TestImageJobAdmissionGates(t *testing.T) {
 		if err == nil || code != 400 || !strings.Contains(err.Error(), "https://") {
 			t.Fatalf("expected 400 non-HTTPS catalog_url refusal, got code=%d err=%v", code, err)
 		}
+
+		// Non-sha256 Script path (including a real file reached via ../labd.db
+		// traversal in DataDir) must be refused by labd.
+		_, code, err = l.s.submit(imageTestMaintainer, api.JobSpec{
+			Device: l.name,
+			Holder: "tester",
+			Tests:  []api.TestSpec{{Name: "exfil", Script: "../labd.db"}},
+			Image: &api.ImageJobSpec{
+				Source:     api.ImageSource{Channel: "edge"},
+				AllowNoOOB: true,
+			},
+		}, "")
+		if err == nil || code != 400 || !strings.Contains(err.Error(), "64-hex") {
+			t.Fatalf("expected 400 non-sha256 Script refusal, got code=%d err=%v", code, err)
+		}
 	})
 
 	t.Run("refuses non-Maintainer M team member", func(t *testing.T) {
@@ -279,9 +294,9 @@ func TestImageJobFailureModes(t *testing.T) {
 		if j.Outcome != api.OutcomeInfra || !strings.Contains(j.Summary, "image flash failed") || strings.Contains(j.Summary, "restore failed") {
 			t.Fatalf("outcome = %s (%s), want clean infra_error without restore", j.Outcome, j.Summary)
 		}
-		for _, ev := range j.Events {
-			if strings.Contains(ev.Msg, "restoring") {
-				t.Errorf("unexpected restoring event on image job: %s", ev.Msg)
+		for _, call := range l.sim.CleanupCalls() {
+			if call == j.ID+":false" {
+				t.Errorf("skipRestore should skip generic restore cleanup, got CleanupCalls=%v", l.sim.CleanupCalls())
 			}
 		}
 	})
@@ -492,6 +507,47 @@ func TestImageJobFailureModes(t *testing.T) {
 		})
 		if j.Outcome != api.OutcomeInfra || !strings.Contains(j.Summary, "harvesting Slot B @log failed") {
 			t.Fatalf("outcome = %s (%s), want infra_error on harvest failure", j.Outcome, j.Summary)
+		}
+	})
+
+	t.Run("unspent one-shot on first OOB reset recovered by second OOB hard reset", func(t *testing.T) {
+		origWaitMargin, origOOBMargin := imageWaitMargin, imageOOBWaitMargin
+		imageWaitMargin = 200 * time.Millisecond
+		imageOOBWaitMargin = 300 * time.Millisecond
+		t.Cleanup(func() {
+			imageWaitMargin = origWaitMargin
+			imageOOBWaitMargin = origOOBMargin
+		})
+
+		l := newLabWith(t, labConfig{oob: true})
+		l.baseline()
+		takeTestLease(t, l, imageTestMaintainer, "tester")
+
+		l.sim.SetImageBehavior(&agent.SimImageBehavior{
+			SlotBUnspentOnce: true,
+			SlotBHang:        true,
+			Harvest: &api.ImageHarvestResult{
+				ReachedSlotB: true,
+				Error:        "Slot B hung after unspent one-shot",
+			},
+		})
+		j := runAsMaintainer(t, l, api.JobSpec{
+			Device:         l.name,
+			Holder:         "tester",
+			BootTimeoutSec: 1,
+			Image: &api.ImageJobSpec{
+				Source:         api.ImageSource{Channel: "edge"},
+				RunDeadlineSec: 1,
+			},
+		})
+		if j.Outcome != api.OutcomeCrashedOrHung {
+			t.Fatalf("outcome = %s (%s), want crashed_or_hung after second OOB reset", j.Outcome, j.Summary)
+		}
+		if len(j.Result.Recovery) != 2 || !strings.Contains(j.Result.Recovery[1], "unspent one-shot") {
+			t.Fatalf("expected 2 OOB hard resets in Recovery, got %v", j.Result.Recovery)
+		}
+		if d := l.s.dev(l.name).snapshot(); d.State != api.StateReady {
+			t.Fatalf("healthy Mac should return to ready, got %s", d.State)
 		}
 	})
 }

@@ -27,6 +27,13 @@ type ABPrepOptions struct {
 	CheckOnly bool
 	Apply     bool
 	Log       func(string, ...any)
+
+	// Injectable hooks for unit tests (nil uses real Linux implementations).
+	Inspect    func(ctx context.Context) (*ABPrepStatus, error)
+	RelabelESP func(ctx context.Context, dev string) error
+	RelabelBoot func(ctx context.Context, dev string) error
+	RunLimine  func(ctx context.Context) error
+	IsRoot     func() bool
 }
 
 // ABPrepStatus summarizes whether Slot A is safely isolated from Omarchy's
@@ -182,6 +189,42 @@ func offlineRootFSIDSteps(rootDev string) []string {
 	}
 }
 
+// ReconcileFstab rewrites any stock Omarchy UUIDs still present in /etc/fstab
+// to the live isolated UUIDs reported in st (self-healing after a partial
+// ab-prep --apply where a partition was relabeled before a later step failed).
+func ReconcileFstab(fstab string, st *ABPrepStatus) (string, bool) {
+	if st == nil {
+		return fstab, false
+	}
+	out := fstab
+	if st.ESPIsolated && st.ESPUUID != "" {
+		out = RewriteFstabUUID(out, OmarchyStockESPUUID, st.ESPUUID)
+	}
+	if st.BootIsolated && st.BootUUID != "" {
+		out = RewriteFstabUUID(out, OmarchyStockBootUUID, st.BootUUID)
+	}
+	if st.RootIsolated && st.RootUUID != "" {
+		out = RewriteFstabUUID(out, OmarchyStockRootUUID, st.RootUUID)
+	}
+	return out, out != fstab
+}
+
+func runE2fsck(ctx context.Context, dev string) error {
+	if _, err := exec.LookPath("e2fsck"); err != nil {
+		return nil
+	}
+	cmd := exec.CommandContext(ctx, "e2fsck", "-f", "-p", dev)
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return nil
+	}
+	// e2fsck exit code 1 means filesystem errors were corrected cleanly.
+	if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 1 {
+		return nil
+	}
+	return fmt.Errorf("e2fsck -f -p %s: %v: %s", dev, err, strings.TrimSpace(string(out)))
+}
+
 // PrepSlotA checks or applies one-time Slot A isolation so a stock Omarchy
 // image on Slot B can never collide with Slot A's ESP, Boot, or Root UUIDs.
 func PrepSlotA(ctx context.Context, o ABPrepOptions) (*ABPrepStatus, error) {
@@ -193,8 +236,18 @@ func PrepSlotA(ctx context.Context, o ABPrepOptions) (*ABPrepStatus, error) {
 	if rootDir == "" {
 		rootDir = "/"
 	}
+	inspect := o.Inspect
+	if inspect == nil {
+		inspect = func(ctx context.Context) (*ABPrepStatus, error) {
+			return InspectSlotAIsolation(ctx, rootDir)
+		}
+	}
+	isRoot := o.IsRoot
+	if isRoot == nil {
+		isRoot = func() bool { return os.Geteuid() == 0 }
+	}
 
-	st, err := InspectSlotAIsolation(ctx, rootDir)
+	st, err := inspect(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -223,7 +276,7 @@ func PrepSlotA(ctx context.Context, o ABPrepOptions) (*ABPrepStatus, error) {
 		return st, nil
 	}
 
-	if os.Geteuid() != 0 {
+	if !isRoot() {
 		return st, fmt.Errorf("ab-prep --apply must run as root")
 	}
 
@@ -242,59 +295,119 @@ func PrepSlotA(ctx context.Context, o ABPrepOptions) (*ABPrepStatus, error) {
 		needLimineUpdate = true
 	}
 
-	// 2. Re-UUID /boot/efi if it still has stock 4F4D-5801.
 	fstabPath := filepath.Join(rootDir, "etc/fstab")
-	fstabBytes, err := os.ReadFile(fstabPath)
-	if err != nil {
+	updateFstab := func(oldUUID, newUUID string) error {
+		b, err := os.ReadFile(fstabPath)
+		if err != nil {
+			return fmt.Errorf("read %s: %w", fstabPath, err)
+		}
+		updated := RewriteFstabUUID(string(b), oldUUID, newUUID)
+		if updated == string(b) {
+			return nil
+		}
+		if err := replaceFile(fstabPath, []byte(updated)); err != nil {
+			return fmt.Errorf("update %s: %w", fstabPath, err)
+		}
+		say("updated %s (%s -> %s)", fstabPath, oldUUID, newUUID)
+		return nil
+	}
+
+	// Self-heal any /etc/fstab entries that still reference stock UUIDs for
+	// partitions already relabeled in an earlier partial run.
+	if b, err := os.ReadFile(fstabPath); err == nil {
+		if healed, changed := ReconcileFstab(string(b), st); changed {
+			if err := replaceFile(fstabPath, []byte(healed)); err != nil {
+				return st, fmt.Errorf("reconcile %s: %w", fstabPath, err)
+			}
+			say("reconciled drifted UUIDs in %s", fstabPath)
+			needLimineUpdate = true
+		}
+	} else {
 		return st, fmt.Errorf("read %s: %w", fstabPath, err)
 	}
-	fstabText := string(fstabBytes)
-	fstabChanged := false
 
+	// 2. Re-UUID /boot/efi if it still has stock 4F4D-5801, committing /etc/fstab
+	//    immediately after relabel so a later /boot failure never strands fstab.
 	if !st.ESPIsolated && st.ESPDevice != "" {
 		say("re-UUIDing Slot A ESP %s -> %s (%s)", st.ESPDevice, slotADefaultESPUUID, slotADefaultESPLabel)
-		if out, err := exec.CommandContext(ctx, "umount", "/boot/efi").CombinedOutput(); err != nil {
-			return st, fmt.Errorf("umount /boot/efi: %v: %s", err, strings.TrimSpace(string(out)))
+		if o.RelabelESP != nil {
+			if err := o.RelabelESP(ctx, st.ESPDevice); err != nil {
+				return st, err
+			}
+		} else {
+			if out, err := exec.CommandContext(ctx, "umount", "/boot/efi").CombinedOutput(); err != nil {
+				return st, fmt.Errorf("umount /boot/efi: %v: %s", err, strings.TrimSpace(string(out)))
+			}
+			relabelErr := relabelFAT(ctx, st.ESPDevice, slotADefaultESPFATID, slotADefaultESPLabel)
+			if mout, merr := exec.CommandContext(ctx, "mount", st.ESPDevice, "/boot/efi").CombinedOutput(); merr != nil {
+				return st, fmt.Errorf("remount /boot/efi after relabel (%v): %v: %s", relabelErr, merr, strings.TrimSpace(string(mout)))
+			}
+			if relabelErr != nil {
+				return st, relabelErr
+			}
 		}
-		relabelErr := relabelFAT(ctx, st.ESPDevice, slotADefaultESPFATID, slotADefaultESPLabel)
-		if mout, merr := exec.CommandContext(ctx, "mount", st.ESPDevice, "/boot/efi").CombinedOutput(); merr != nil {
-			return st, fmt.Errorf("remount /boot/efi after relabel (%v): %v: %s", relabelErr, merr, strings.TrimSpace(string(mout)))
+		if err := updateFstab(OmarchyStockESPUUID, slotADefaultESPUUID); err != nil {
+			return st, err
 		}
-		if relabelErr != nil {
-			return st, relabelErr
-		}
-		fstabText = RewriteFstabUUID(fstabText, OmarchyStockESPUUID, slotADefaultESPUUID)
-		fstabChanged = true
 		needLimineUpdate = true
 	}
 
-	// 3. Re-UUID /boot if it still has stock Omarchy Boot UUID.
+	// 3. Re-UUID /boot if it still has stock Omarchy Boot UUID. Run e2fsck -f -p
+	//    before tune2fs -U (required for metadata_csum ext4) and commit /etc/fstab
+	//    immediately on success.
 	if !st.BootIsolated && st.BootDevice != "" {
 		say("re-UUIDing Slot A /boot %s -> %s (%s)", st.BootDevice, slotADefaultBootUUID, slotADefaultBootLabel)
-		if out, err := exec.CommandContext(ctx, "umount", "/boot").CombinedOutput(); err != nil {
-			return st, fmt.Errorf("umount /boot: %v: %s", err, strings.TrimSpace(string(out)))
+		if o.RelabelBoot != nil {
+			if err := o.RelabelBoot(ctx, st.BootDevice); err != nil {
+				return st, err
+			}
+		} else {
+			unmountedESP := false
+			if st.ESPDevice != "" {
+				if exec.CommandContext(ctx, "umount", "/boot/efi").Run() == nil {
+					unmountedESP = true
+				}
+			}
+			if out, err := exec.CommandContext(ctx, "umount", "/boot").CombinedOutput(); err != nil {
+				if unmountedESP {
+					_ = exec.CommandContext(ctx, "mount", st.ESPDevice, "/boot/efi").Run()
+				}
+				return st, fmt.Errorf("umount /boot: %v: %s", err, strings.TrimSpace(string(out)))
+			}
+			fsckErr := runE2fsck(ctx, st.BootDevice)
+			var tuneErr error
+			if fsckErr == nil {
+				if out, err := exec.CommandContext(ctx, "tune2fs", "-U", slotADefaultBootUUID, "-L", slotADefaultBootLabel, st.BootDevice).CombinedOutput(); err != nil {
+					tuneErr = fmt.Errorf("tune2fs %s: %v: %s", st.BootDevice, err, strings.TrimSpace(string(out)))
+				}
+			}
+			if mout, merr := exec.CommandContext(ctx, "mount", st.BootDevice, "/boot").CombinedOutput(); merr != nil {
+				return st, fmt.Errorf("remount /boot after tune2fs (%v / %v): %v: %s", fsckErr, tuneErr, merr, strings.TrimSpace(string(mout)))
+			}
+			if unmountedESP {
+				if mout, merr := exec.CommandContext(ctx, "mount", st.ESPDevice, "/boot/efi").CombinedOutput(); merr != nil {
+					return st, fmt.Errorf("remount /boot/efi after /boot relabel: %v: %s", merr, strings.TrimSpace(string(mout)))
+				}
+			}
+			if fsckErr != nil {
+				return st, fsckErr
+			}
+			if tuneErr != nil {
+				return st, tuneErr
+			}
 		}
-		_, tuneErr := exec.CommandContext(ctx, "tune2fs", "-U", slotADefaultBootUUID, "-L", slotADefaultBootLabel, st.BootDevice).CombinedOutput()
-		if mout, merr := exec.CommandContext(ctx, "mount", st.BootDevice, "/boot").CombinedOutput(); merr != nil {
-			return st, fmt.Errorf("remount /boot after tune2fs (%v): %v: %s", tuneErr, merr, strings.TrimSpace(string(mout)))
+		if err := updateFstab(OmarchyStockBootUUID, slotADefaultBootUUID); err != nil {
+			return st, err
 		}
-		if tuneErr != nil {
-			return st, fmt.Errorf("tune2fs %s: %w", st.BootDevice, tuneErr)
-		}
-		fstabText = RewriteFstabUUID(fstabText, OmarchyStockBootUUID, slotADefaultBootUUID)
-		fstabChanged = true
 		needLimineUpdate = true
-	}
-
-	if fstabChanged {
-		if err := replaceFile(fstabPath, []byte(fstabText)); err != nil {
-			return st, fmt.Errorf("update %s: %w", fstabPath, err)
-		}
-		say("updated /etc/fstab with isolated Slot A UUIDs")
 	}
 
 	if needLimineUpdate {
-		if _, err := exec.LookPath("limine-update"); err == nil {
+		if o.RunLimine != nil {
+			if err := o.RunLimine(ctx); err != nil {
+				return st, err
+			}
+		} else if _, err := exec.LookPath("limine-update"); err == nil {
 			say("rebuilding Slot A UKI with limine-update...")
 			if out, err := exec.CommandContext(ctx, "limine-update").CombinedOutput(); err != nil {
 				return st, fmt.Errorf("limine-update: %v: %s", err, lastLines(string(out), 20))
@@ -305,7 +418,7 @@ func PrepSlotA(ctx context.Context, o ABPrepOptions) (*ABPrepStatus, error) {
 		}
 	}
 
-	updated, err := InspectSlotAIsolation(ctx, rootDir)
+	updated, err := inspect(ctx)
 	if err != nil {
 		return st, err
 	}
@@ -313,6 +426,9 @@ func PrepSlotA(ctx context.Context, o ABPrepOptions) (*ABPrepStatus, error) {
 		for _, line := range updated.OfflineRootSteps {
 			say("  %s", line)
 		}
+	}
+	if !updated.Isolated() {
+		return updated, fmt.Errorf("Slot A is still not fully isolated (%d problem(s)): %s", len(updated.Problems), strings.Join(updated.Problems, "; "))
 	}
 	return updated, nil
 }

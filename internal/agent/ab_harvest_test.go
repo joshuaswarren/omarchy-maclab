@@ -44,12 +44,19 @@ func TestABHarvesterScenarios(t *testing.T) {
 				return false, "", nil
 			},
 			Mount: func(ctx context.Context, opts, dev, target string) error {
-				if opts != "ro,subvol=@log" {
-					t.Errorf("mount opts = %q, want ro,subvol=@log", opts)
+				if opts != "ro,nologreplay,subvol=@log" {
+					t.Errorf("mount opts = %q, want ro,nologreplay,subvol=@log", opts)
 				}
 				return copyDirTree(logRoot, target)
 			},
-			Unmount: func(ctx context.Context, target string) error { return nil },
+			Unmount: func(ctx context.Context, target string) error {
+				if ents, err := os.ReadDir(target); err == nil {
+					for _, ent := range ents {
+						_ = os.RemoveAll(filepath.Join(target, ent.Name()))
+					}
+				}
+				return nil
+			},
 			ReadJournal: func(ctx context.Context, journalDir string) ([]byte, error) {
 				return []byte(journal), nil
 			},
@@ -215,6 +222,27 @@ func TestABHarvesterScenarios(t *testing.T) {
 		}
 		if b, err := os.ReadFile(filepath.Join(outDir, "slotb-journal.txt")); err != nil || !strings.Contains(string(b), "truncated") || len(b) > 256 {
 			t.Errorf("slotb-journal.txt not capped/truncated: len=%d err=%v", len(b), err)
+		}
+	})
+
+	t.Run("harvest surfaces copy errors instead of discarding them", func(t *testing.T) {
+		logRoot := t.TempDir()
+		_ = os.MkdirAll(filepath.Join(logRoot, "maclab-ab"), 0o755)
+		want, _ := json.Marshal(api.ImageHarvestResult{RunID: "ab-expected", ReachedSlotB: true, FirstBootDone: true})
+		_ = os.WriteFile(filepath.Join(logRoot, "maclab-ab/result.json"), want, 0o644)
+		_ = os.WriteFile(filepath.Join(logRoot, "maclab-ab/data.txt"), []byte("hello"), 0o644)
+
+		// Pre-create a directory at outDir/data.txt so copying regular file data.txt fails.
+		outDir := filepath.Join(t.TempDir(), "harvested")
+		_ = os.MkdirAll(filepath.Join(outDir, "data.txt"), 0o755)
+
+		h := setupHarvester(t, logRoot, "", false)
+		got, err := h.Harvest(context.Background(), "ab-expected", outDir)
+		if err != nil {
+			t.Fatalf("Harvest: %v", err)
+		}
+		if !strings.Contains(got.Error, "harvest copy error") {
+			t.Fatalf("expected harvest copy error to be surfaced, got %+v", got)
 		}
 	})
 }

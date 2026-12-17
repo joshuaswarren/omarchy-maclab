@@ -319,7 +319,7 @@ func (f *ABFlasher) Flash(ctx context.Context, jobID string, a api.ImageFlashArg
 	if cache == nil {
 		cache = &ImageCache{Log: f.logf}
 	}
-	resolved, err := cache.Resolve(ctx, a.Source, cfg.DeviceIdentifier(), a.ForceStub, fetch)
+	resolved, err := cache.Resolve(ctx, a.Source, cfg.DeviceIdentifier(), fetch)
 	if err != nil {
 		return nil, stageUnchanged(err)
 	}
@@ -365,10 +365,16 @@ func (f *ABFlasher) Flash(ctx context.Context, jobID string, a api.ImageFlashArg
 		}
 	}
 
-	// Validate test specs before writing anything to Slot B.
+	// Validate test specs before writing anything to Slot B. In daemon mode
+	// (!AllowLocal), scripts and payloads must be 64-hex sha256 artifact refs so
+	// an arbitrary Slot A path (e.g. /etc/maclab/agent.json) can never be copied
+	// onto Slot B's unencrypted root.
 	for _, t := range a.Tests {
 		if err := t.PayloadError(); err != nil {
 			return nil, stageUnchanged(fmt.Errorf("test %s: %w", t.Name, err))
+		}
+		if t.Script != "" && !f.AllowLocal && !reSHA256.MatchString(t.Script) {
+			return nil, stageUnchanged(fmt.Errorf("test %s: script %q must be a 64-hex sha256 artifact", t.Name, t.Script))
 		}
 	}
 
@@ -385,6 +391,12 @@ func (f *ABFlasher) Flash(ctx context.Context, jobID string, a api.ImageFlashArg
 		runDeadline = defaultABRunDeadlineSec
 	}
 
+	// Re-verify Slot B partitions are still unmounted/unheld right before
+	// writing (the image download above can take up to 30 minutes).
+	if err := f.verifySlotBUnmounted(cfg); err != nil {
+		return nil, stageUnchanged(err)
+	}
+
 	// 7. Flash Slot B ESP (preserving asahi/ and vendorfw/).
 	f.logf("flashing Slot B ESP (%s)...", cfg.ESPPartUUID)
 	if err := f.flashESP(ctx, cfg, zipIndex, espLayout, resolved.Lane, openTimeout); err != nil {
@@ -392,14 +404,24 @@ func (f *ABFlasher) Flash(ctx context.Context, jobID string, a api.ImageFlashArg
 	}
 
 	// 8. Stream boot.img to Slot B Boot partition.
+	if mounted, mp, merr := f.checkMounted(cfg.BootPartUUID); merr != nil {
+		return nil, fmt.Errorf("re-check mount state for Slot B Boot (%s): %w", cfg.BootPartUUID, merr)
+	} else if mounted {
+		return nil, fmt.Errorf("refusing to write boot.img: Slot B Boot (PARTUUID %s) is now mounted at %s", cfg.BootPartUUID, mp)
+	}
 	f.logf("streaming boot.img to Slot B Boot (%s)...", cfg.BootPartUUID)
-	if err := streamZipMemberToDevice(zipIndex["boot.img"], f.partDev(cfg.BootPartUUID)); err != nil {
+	if err := streamZipMemberToDevice(ctx, zipIndex["boot.img"], f.partDev(cfg.BootPartUUID)); err != nil {
 		return nil, fmt.Errorf("stream boot.img to %s: %w", cfg.BootPartUUID, err)
 	}
 
 	// 9. Stream root.img to Slot B Root partition.
+	if mounted, mp, merr := f.checkMounted(cfg.RootPartUUID); merr != nil {
+		return nil, fmt.Errorf("re-check mount state for Slot B Root (%s): %w", cfg.RootPartUUID, merr)
+	} else if mounted {
+		return nil, fmt.Errorf("refusing to write root.img: Slot B Root (PARTUUID %s) is now mounted at %s", cfg.RootPartUUID, mp)
+	}
 	f.logf("streaming root.img to Slot B Root (%s)...", cfg.RootPartUUID)
-	if err := streamZipMemberToDevice(zipIndex["root.img"], f.partDev(cfg.RootPartUUID)); err != nil {
+	if err := streamZipMemberToDevice(ctx, zipIndex["root.img"], f.partDev(cfg.RootPartUUID)); err != nil {
 		return nil, fmt.Errorf("stream root.img to %s: %w", cfg.RootPartUUID, err)
 	}
 
@@ -538,17 +560,41 @@ func (f *ABFlasher) CancelSlotBNext(ctx context.Context) error {
 	return f.blessNext(ctx, cfg.SlotAIndex)
 }
 
+func (f *ABFlasher) verifySlotBUnmounted(cfg *ABConfig) error {
+	for _, want := range []struct {
+		label    string
+		partUUID string
+	}{
+		{"ESP", cfg.ESPPartUUID},
+		{"Boot", cfg.BootPartUUID},
+		{"Root", cfg.RootPartUUID},
+	} {
+		mounted, mp, merr := f.checkMounted(want.partUUID)
+		if merr != nil {
+			return fmt.Errorf("check mount state for Slot B %s (%s): %w", want.label, want.partUUID, merr)
+		}
+		if mounted {
+			return fmt.Errorf("refusing to flash: Slot B %s (PARTUUID %s) is currently mounted at %s", want.label, want.partUUID, mp)
+		}
+	}
+	return nil
+}
+
 func (f *ABFlasher) inspectSlotBESP(ctx context.Context, cfg *ABConfig) (*StubInfo, error) {
 	mnt, err := os.MkdirTemp("", "maclab-ab-esp-check-")
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(mnt)
 
 	if err := f.mount(ctx, "ro", f.partDev(cfg.ESPPartUUID), mnt); err != nil {
+		_ = os.Remove(mnt)
 		return nil, fmt.Errorf("mount Slot B ESP read-only: %w", err)
 	}
-	defer func() { _ = f.unmount(context.Background(), mnt) }()
+	defer func() {
+		if f.unmount(context.Background(), mnt) == nil {
+			_ = os.Remove(mnt)
+		}
+	}()
 
 	stub, err := ReadStubInfo(mnt)
 	if err != nil {
@@ -599,22 +645,31 @@ func (f *ABFlasher) flashESP(ctx context.Context, cfg *ABConfig, zipIndex map[st
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(mnt)
 
 	backupDir, err := os.MkdirTemp("", "maclab-ab-esp-preserve-")
 	if err != nil {
+		_ = os.Remove(mnt)
 		return err
 	}
-	defer os.RemoveAll(backupDir)
 
 	if err := f.mount(ctx, "", f.partDev(cfg.ESPPartUUID), mnt); err != nil {
+		_ = os.Remove(mnt)
+		_ = os.RemoveAll(backupDir)
 		return err
 	}
+	// Never call os.RemoveAll on a mountpoint: if unmount returns EBUSY,
+	// RemoveAll would recursively wipe the mounted Slot B ESP. Only remove the
+	// empty mountpoint dir (os.Remove) and temp backupDir after a confirmed unmount.
 	defer func() {
 		_ = f.syncFS(context.Background())
-		if uerr := f.unmount(context.Background(), mnt); uerr != nil && retErr == nil {
-			retErr = uerr
+		if uerr := f.unmount(context.Background(), mnt); uerr != nil {
+			if retErr == nil {
+				retErr = uerr
+			}
+			return
 		}
+		_ = os.Remove(mnt)
+		_ = os.RemoveAll(backupDir)
 	}()
 
 	// Back up asahi/ and vendorfw/ before removing anything on the ESP.
@@ -692,7 +747,7 @@ func (f *ABFlasher) flashESP(ctx context.Context, cfg *ABConfig, zipIndex map[st
 	return nil
 }
 
-func streamZipMemberToDevice(zf *zip.File, devPath string) error {
+func streamZipMemberToDevice(ctx context.Context, zf *zip.File, devPath string) error {
 	rc, err := zf.Open()
 	if err != nil {
 		return err
@@ -710,7 +765,26 @@ func streamZipMemberToDevice(zf *zip.File, devPath string) error {
 		return err
 	}
 	buf := make([]byte, streamCopyBufSize)
-	_, cerr := io.CopyBuffer(dst, rc, buf)
+	var cerr error
+	for {
+		if err := ctx.Err(); err != nil {
+			cerr = err
+			break
+		}
+		n, rerr := rc.Read(buf)
+		if n > 0 {
+			if _, werr := dst.Write(buf[:n]); werr != nil {
+				cerr = werr
+				break
+			}
+		}
+		if rerr != nil {
+			if rerr != io.EOF {
+				cerr = rerr
+			}
+			break
+		}
+	}
 	serr := dst.Sync()
 	clerr := dst.Close()
 	if cerr != nil {
@@ -727,16 +801,21 @@ func (f *ABFlasher) mountAndInjectOverlay(ctx context.Context, cfg *ABConfig, sp
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(mnt)
 
 	if err := f.mount(ctx, "subvol=@", f.partDev(cfg.RootPartUUID), mnt); err != nil {
+		_ = os.Remove(mnt)
 		return err
 	}
+	// Only remove the empty mountpoint dir after a confirmed unmount (never RemoveAll).
 	defer func() {
 		_ = f.syncFS(context.Background())
-		if uerr := f.unmount(context.Background(), mnt); uerr != nil && retErr == nil {
-			retErr = uerr
+		if uerr := f.unmount(context.Background(), mnt); uerr != nil {
+			if retErr == nil {
+				retErr = uerr
+			}
+			return
 		}
+		_ = os.Remove(mnt)
 	}()
 
 	if err := f.btrfsResize(ctx, mnt); err != nil {
@@ -761,6 +840,7 @@ func (f *ABFlasher) mountAndInjectOverlay(ctx context.Context, cfg *ABConfig, sp
 	return InjectSlotBOverlay(ctx, mnt, OverlayOptions{
 		SelfBinary: selfBin,
 		Spec:       spec,
+		AllowLocal: f.AllowLocal,
 		CopyWiFi:   copyWiFi,
 		WiFiDir:    wifiDir,
 		BenchCache: bCache,
@@ -773,6 +853,7 @@ func (f *ABFlasher) mountAndInjectOverlay(ctx context.Context, cfg *ABConfig, sp
 type OverlayOptions struct {
 	SelfBinary string
 	Spec       ABRunSpec
+	AllowLocal bool
 	CopyWiFi   bool
 	WiFiDir    string
 	BenchCache string
@@ -780,17 +861,78 @@ type OverlayOptions struct {
 	Log        func(string, ...any)
 }
 
+// ensureDirInsideRoot walks every component of relDir under root with Lstat so
+// an absolute or escaping symlink inside Slot B's `@` image can never redirect
+// overlay writes onto Slot A's filesystem.
+func ensureDirInsideRoot(root, relDir string, perm os.FileMode) (string, error) {
+	clean := path.Clean(strings.TrimPrefix(filepath.ToSlash(relDir), "/"))
+	if clean == "." || clean == "" {
+		return root, nil
+	}
+	if strings.HasPrefix(clean, "..") {
+		return "", fmt.Errorf("unsafe overlay path %q", relDir)
+	}
+	cur := root
+	for _, seg := range strings.Split(clean, "/") {
+		if seg == "" || seg == "." {
+			continue
+		}
+		if seg == ".." {
+			return "", fmt.Errorf("unsafe overlay path %q", relDir)
+		}
+		cur = filepath.Join(cur, seg)
+		st, err := os.Lstat(cur)
+		if err == nil {
+			if st.Mode()&os.ModeSymlink != 0 {
+				return "", fmt.Errorf("refusing symlink component %s inside Slot B @", cur)
+			}
+			if !st.IsDir() {
+				return "", fmt.Errorf("expected directory at %s inside Slot B @", cur)
+			}
+			continue
+		}
+		if !os.IsNotExist(err) {
+			return "", err
+		}
+		if err := os.Mkdir(cur, perm); err != nil {
+			return "", err
+		}
+	}
+	return cur, nil
+}
+
+// resolveFileInsideRoot ensures the parent directory chain has no symlinks and
+// refuses if the final target path itself is a symlink.
+func resolveFileInsideRoot(root, relFile string, dirPerm os.FileMode) (string, error) {
+	clean := path.Clean(strings.TrimPrefix(filepath.ToSlash(relFile), "/"))
+	if clean == "." || clean == "" || strings.HasPrefix(clean, "..") {
+		return "", fmt.Errorf("unsafe overlay file %q", relFile)
+	}
+	dir, err := ensureDirInsideRoot(root, path.Dir(clean), dirPerm)
+	if err != nil {
+		return "", err
+	}
+	full := filepath.Join(dir, path.Base(clean))
+	if st, err := os.Lstat(full); err == nil && st.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("refusing symlink target %s inside Slot B @", full)
+	}
+	return full, nil
+}
+
 // InjectSlotBOverlay stages the offline lab runner, test inputs, optional
 // benchmark cache, optional Wi-Fi profiles (never labd secrets), and systemd
 // units onto Slot B's mounted `@` root.
 func InjectSlotBOverlay(ctx context.Context, slotBRoot string, o OverlayOptions) error {
-	// 1. Remove interactive first-boot provisioning flag so Slot B does not block on TTY1.
-	_ = os.Remove(filepath.Join(slotBRoot, "var/lib/omarchy/provisioning/pending"))
+	// 1. Remove interactive first-boot provisioning flag so Slot B does not block on TTY1
+	//    (only if the path chain stays inside slotBRoot without following symlinks).
+	if pending, err := resolveFileInsideRoot(slotBRoot, "var/lib/omarchy/provisioning/pending", 0o755); err == nil {
+		_ = os.Remove(pending)
+	}
 
 	// 2. Stage lab-agent binary into Slot B.
-	binDst := filepath.Join(slotBRoot, strings.TrimPrefix(abSlotBBinPath, "/"))
-	if err := os.MkdirAll(filepath.Dir(binDst), 0o755); err != nil {
-		return err
+	binDst, err := resolveFileInsideRoot(slotBRoot, strings.TrimPrefix(abSlotBBinPath, "/"), 0o755)
+	if err != nil {
+		return fmt.Errorf("stage lab-agent binary: %w", err)
 	}
 	if err := copyFile(o.SelfBinary, binDst); err != nil {
 		return fmt.Errorf("stage lab-agent binary: %w", err)
@@ -801,8 +943,8 @@ func InjectSlotBOverlay(ctx context.Context, slotBRoot string, o OverlayOptions)
 
 	// 3. Stage custom test scripts & payloads into /var/lib/maclab-ab/inputs/<sha256>
 	//    so Slot B runs 100% offline.
-	inputsDst := filepath.Join(slotBRoot, strings.TrimPrefix(abSlotBInputsDir, "/"))
-	if err := os.MkdirAll(inputsDst, 0o700); err != nil {
+	inputsDst, err := ensureDirInsideRoot(slotBRoot, strings.TrimPrefix(abSlotBInputsDir, "/"), 0o700)
+	if err != nil {
 		return err
 	}
 	needBench := false
@@ -812,12 +954,16 @@ func InjectSlotBOverlay(ctx context.Context, slotBRoot string, o OverlayOptions)
 		t := &stagedTests[i]
 		if isBench(t.Builtin) {
 			needBench = true
-			if err := stageBenchFilesForSlotB(ctx, *t, o.BenchCache, filepath.Join(slotBRoot, "var/cache/lab-bench"), o.Fetch); err != nil {
+			benchDst, berr := ensureDirInsideRoot(slotBRoot, "var/cache/lab-bench", 0o755)
+			if berr != nil {
+				return fmt.Errorf("stage bench cache for %s: %w", t.Name, berr)
+			}
+			if err := stageBenchFilesForSlotB(ctx, *t, o.BenchCache, benchDst, o.Fetch); err != nil {
 				return fmt.Errorf("stage bench cache for %s: %w", t.Name, err)
 			}
 		}
 		if t.Script != "" {
-			sha, err := stageOfflineInput(ctx, t.Script, inputsDst, o.Fetch)
+			sha, err := stageOfflineInput(ctx, t.Script, inputsDst, o.AllowLocal, o.Fetch)
 			if err != nil {
 				return fmt.Errorf("stage script for test %s: %w", t.Name, err)
 			}
@@ -827,7 +973,7 @@ func InjectSlotBOverlay(ctx context.Context, slotBRoot string, o OverlayOptions)
 			payloads := make([]api.PayloadFile, len(t.Payload))
 			copy(payloads, t.Payload)
 			for j := range payloads {
-				sha, err := stageOfflineInput(ctx, payloads[j].SHA256, inputsDst, o.Fetch)
+				sha, err := stageOfflineInput(ctx, payloads[j].SHA256, inputsDst, o.AllowLocal, o.Fetch)
 				if err != nil {
 					return fmt.Errorf("stage payload %s for test %s: %w", payloads[j].Name, t.Name, err)
 				}
@@ -841,32 +987,41 @@ func InjectSlotBOverlay(ctx context.Context, slotBRoot string, o OverlayOptions)
 		o.Log("staged benchmark cache into Slot B /var/cache/lab-bench")
 	}
 
-	// 4. Optional NetworkManager Wi-Fi profiles (never copy /etc/maclab/agent.json or labd secrets).
+	// 4. Optional NetworkManager Wi-Fi profiles ONLY (never copy VPN/WireGuard
+	//    profiles, symlinks, /etc/maclab/agent.json, or labd secrets).
 	if o.CopyWiFi && o.WiFiDir != "" {
 		if ents, err := os.ReadDir(o.WiFiDir); err == nil {
-			dstDir := filepath.Join(slotBRoot, "etc/NetworkManager/system-connections")
-			if err := os.MkdirAll(dstDir, 0o700); err != nil {
-				return err
+			dstDir, derr := ensureDirInsideRoot(slotBRoot, "etc/NetworkManager/system-connections", 0o700)
+			if derr != nil {
+				return derr
 			}
 			for _, e := range ents {
 				if e.IsDir() || !strings.HasSuffix(e.Name(), ".nmconnection") {
 					continue
 				}
 				srcFile := filepath.Join(o.WiFiDir, e.Name())
-				dstFile := filepath.Join(dstDir, e.Name())
-				if err := copyFile(srcFile, dstFile); err != nil {
-					return fmt.Errorf("copy Wi-Fi profile %s: %w", e.Name(), err)
+				st, lerr := os.Lstat(srcFile)
+				if lerr != nil || !st.Mode().IsRegular() {
+					continue
 				}
-				if err := os.Chmod(dstFile, 0o600); err != nil {
-					return err
+				raw, rerr := os.ReadFile(srcFile)
+				if rerr != nil || !isWiFiNMConnection(raw) {
+					continue
+				}
+				dstFile := filepath.Join(dstDir, e.Name())
+				if st, serr := os.Lstat(dstFile); serr == nil && st.Mode()&os.ModeSymlink != 0 {
+					return fmt.Errorf("refusing symlink target %s inside Slot B @", dstFile)
+				}
+				if err := os.WriteFile(dstFile, raw, 0o600); err != nil {
+					return fmt.Errorf("copy Wi-Fi profile %s: %w", e.Name(), err)
 				}
 			}
 		}
 	}
 
 	// 5. Write /var/lib/maclab-ab/run.json (zero secrets).
-	specPath := filepath.Join(slotBRoot, strings.TrimPrefix(abSlotBSpecPath, "/"))
-	if err := os.MkdirAll(filepath.Dir(specPath), 0o755); err != nil {
+	specPath, err := resolveFileInsideRoot(slotBRoot, strings.TrimPrefix(abSlotBSpecPath, "/"), 0o755)
+	if err != nil {
 		return err
 	}
 	specBytes, err := json.MarshalIndent(o.Spec, "", "  ")
@@ -879,16 +1034,23 @@ func InjectSlotBOverlay(ctx context.Context, slotBRoot string, o OverlayOptions)
 
 	// 6. Install & enable Slot B systemd units:
 	//    - maclab-ab-deadline.service (starts early, opens /dev/watchdog0, enforces hard reboot ceiling)
-	//    - maclab-ab-provision.service (after omarchy-mac-first-boot, before display-manager: creates disposable labtest user + SDDM autologin)
+	//    - maclab-ab-provision.service (after omarchy-mac-first-boot, before display-manager: creates disposable labtest user + autologin)
 	//    - maclab-ab-runner.service (after provision & multi-user: runs tests, writes @log results, reboots back to Slot A)
-	sysDir := filepath.Join(slotBRoot, "etc/systemd/system")
-	wantsMulti := filepath.Join(sysDir, "multi-user.target.wants")
-	wantsGraphical := filepath.Join(sysDir, "graphical.target.wants")
-	wantsSysinit := filepath.Join(sysDir, "sysinit.target.wants")
-	for _, d := range []string{sysDir, wantsMulti, wantsGraphical, wantsSysinit} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			return err
-		}
+	sysDir, err := ensureDirInsideRoot(slotBRoot, "etc/systemd/system", 0o755)
+	if err != nil {
+		return err
+	}
+	wantsMulti, err := ensureDirInsideRoot(slotBRoot, "etc/systemd/system/multi-user.target.wants", 0o755)
+	if err != nil {
+		return err
+	}
+	wantsGraphical, err := ensureDirInsideRoot(slotBRoot, "etc/systemd/system/graphical.target.wants", 0o755)
+	if err != nil {
+		return err
+	}
+	wantsSysinit, err := ensureDirInsideRoot(slotBRoot, "etc/systemd/system/sysinit.target.wants", 0o755)
+	if err != nil {
+		return err
 	}
 
 	units := map[string]struct {
@@ -957,7 +1119,7 @@ WantedBy=graphical.target
 	return nil
 }
 
-func stageOfflineInput(ctx context.Context, ref, inputsDst string, fetch Fetcher) (string, error) {
+func stageOfflineInput(ctx context.Context, ref, inputsDst string, allowLocal bool, fetch Fetcher) (string, error) {
 	if reSHA256.MatchString(ref) {
 		dst := filepath.Join(inputsDst, ref)
 		if _, err := os.Stat(dst); err == nil {
@@ -970,6 +1132,9 @@ func stageOfflineInput(ctx context.Context, ref, inputsDst string, fetch Fetcher
 			return "", err
 		}
 		return ref, nil
+	}
+	if !allowLocal {
+		return "", fmt.Errorf("offline input %q must be a 64-hex sha256 artifact (local host paths refused)", ref)
 	}
 	st, err := os.Stat(ref)
 	if err != nil || !st.Mode().IsRegular() {
@@ -1068,6 +1233,32 @@ func newABRunID() string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
 	return "ab-" + hex.EncodeToString(b[:])
+}
+
+func isWiFiNMConnection(data []byte) bool {
+	inConn := false
+	for _, rawLine := range strings.Split(string(data), "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+			continue
+		}
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			inConn = strings.EqualFold(strings.TrimSpace(line[1:len(line)-1]), "connection")
+			continue
+		}
+		if !inConn {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(k), "type") {
+			typ := strings.ToLower(strings.TrimSpace(v))
+			return typ == "wifi" || typ == "802-11-wireless"
+		}
+	}
+	return false
 }
 
 func isPreservedESPEntry(name string) bool {
