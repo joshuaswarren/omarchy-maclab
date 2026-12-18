@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/omacom/omarchy-maclab/internal/api"
@@ -153,7 +154,7 @@ func newFakeABEnv(t *testing.T, stubVersion string) *fakeABEnv {
 	_ = os.WriteFile(e.selfBin, []byte("#!/bin/sh\necho fake-agent\n"), 0o755)
 
 	e.zipPath, e.zipSHA = makeFakeImageZip(t, dir, map[string][]byte{
-		"esp/EFI/BOOT/BOOTAA64.EFI":             []byte("efi-boot"),
+		"esp/EFI/BOOT/BOOTAA64.EFI":              []byte("efi-boot"),
 		"esp/EFI/Linux/omarchy_linux-aurora.efi": []byte("uki-bytes"),
 		"esp/limine.conf":                        []byte("/+Omarchy\n  //linux-aurora\n  path: boot():/EFI/Linux/omarchy_linux-aurora.efi#abc123\n  cmdline: root=UUID=4f4d5801-524f-4f54-8000-000000000001 rw quiet\n"),
 		"esp/m1n1/boot.bin":                      []byte("generic-boot-bin"),
@@ -811,6 +812,123 @@ func TestABFlasherSafetyRefusalsLeaveDiskUntouched(t *testing.T) {
 		}
 		if b, _ := os.ReadFile(filepath.Join(inputsDir, sha)); string(b) != "fetched-script" {
 			t.Fatalf("staged script mismatch: %q", string(b))
+		}
+	})
+
+	t.Run("mountAndInjectOverlay mounts Slot B root with nodev and nosuid", func(t *testing.T) {
+		env := newFakeABEnv(t, "26.6.2")
+		fl := env.flasher()
+		var rootMountOpts string
+		origMount := fl.Mount
+		fl.Mount = func(ctx context.Context, opts, dev, target string) error {
+			if dev == env.rootFile {
+				rootMountOpts = opts
+			}
+			return origMount(ctx, opts, dev, target)
+		}
+		if _, err := fl.Flash(context.Background(), "job-nodev", api.ImageFlashArgs{
+			RunID: "ab-nodev",
+			Source: api.ImageSource{
+				LocalPath: env.zipPath,
+				SHA256:    env.zipSHA,
+				Lane:      "edge",
+			},
+		}, nil); err != nil {
+			t.Fatalf("Flash: %v", err)
+		}
+		parts := strings.Split(rootMountOpts, ",")
+		hasOpt := func(want string) bool {
+			for _, p := range parts {
+				if p == want {
+					return true
+				}
+			}
+			return false
+		}
+		if !hasOpt("subvol=@") || !hasOpt("nodev") || !hasOpt("nosuid") {
+			t.Fatalf("Slot B root mount opts = %q, want subvol=@, nodev, and nosuid", rootMountOpts)
+		}
+	})
+
+	t.Run("copyFileNoFollow and writeFileNoFollow refuse non-regular targets", func(t *testing.T) {
+		dir := t.TempDir()
+		src := filepath.Join(dir, "src.bin")
+		if err := os.WriteFile(src, []byte("agent-binary"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		checkFIFO := func(name string, op func(dst string) error) {
+			t.Helper()
+			fifo := filepath.Join(dir, name)
+			if err := syscall.Mkfifo(fifo, 0o644); err != nil {
+				t.Fatalf("mkfifo %s: %v", name, err)
+			}
+			// Keep a non-blocking read end open so a buggy O_WRONLY open fails
+			// immediately by writing bytes instead of hanging forever.
+			rd, err := os.OpenFile(fifo, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+			if err != nil {
+				t.Fatalf("open fifo reader: %v", err)
+			}
+			defer rd.Close()
+
+			err = op(fifo)
+			if err == nil || !strings.Contains(err.Error(), "non-regular") {
+				t.Fatalf("%s: expected non-regular refusal, got %v", name, err)
+			}
+			buf := make([]byte, 32)
+			if n, _ := rd.Read(buf); n > 0 {
+				t.Fatalf("%s: wrote %d bytes (%q) into FIFO target", name, n, string(buf[:n]))
+			}
+		}
+
+		checkFIFO("copy-fifo", func(dst string) error {
+			return copyFileNoFollow(src, dst, 0o755)
+		})
+		checkFIFO("write-fifo", func(dst string) error {
+			return writeFileNoFollow(dst, []byte("unit-data"), 0o644)
+		})
+	})
+
+	t.Run("overlay refuses non-regular target at lab-agent binary and systemd unit paths", func(t *testing.T) {
+		selfBin := filepath.Join(t.TempDir(), "lab-agent")
+		if err := os.WriteFile(selfBin, []byte("bin"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		for _, tc := range []struct {
+			name string
+			rel  string
+		}{
+			{"lab-agent binary", "usr/local/lib/maclab-ab/lab-agent"},
+			{"systemd unit", "etc/systemd/system/maclab-ab-runner.service"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				slotBRoot := t.TempDir()
+				target := filepath.Join(slotBRoot, tc.rel)
+				if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := syscall.Mkfifo(target, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				rd, err := os.OpenFile(target, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer rd.Close()
+
+				err = InjectSlotBOverlay(context.Background(), slotBRoot, OverlayOptions{
+					SelfBinary: selfBin,
+					Spec:       ABRunSpec{RunID: "ab-fifo"},
+				})
+				if err == nil || !strings.Contains(err.Error(), "non-regular") {
+					t.Fatalf("expected non-regular refusal for %s, got %v", tc.rel, err)
+				}
+				buf := make([]byte, 32)
+				if n, _ := rd.Read(buf); n > 0 {
+					t.Fatalf("overlay wrote %d bytes into non-regular target %s", n, tc.rel)
+				}
+			})
 		}
 	})
 

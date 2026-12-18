@@ -69,12 +69,12 @@ type ABActiveState struct {
 // is injectable so unit tests exercise all safety refusals and flash logic
 // without real block devices.
 type ABFlasher struct {
-	ConfigPath   string
-	WorkDir      string
-	Cache        *ImageCache
-	SelfBinary   string // lab-agent binary to inject into Slot B; defaults to os.Executable()
-	WiFiDir      string // defaults to /etc/NetworkManager/system-connections
-	BenchCache   string // defaults to benchCache (/var/cache/lab-bench)
+	ConfigPath    string
+	WorkDir       string
+	Cache         *ImageCache
+	SelfBinary    string // lab-agent binary to inject into Slot B; defaults to os.Executable()
+	WiFiDir       string // defaults to /etc/NetworkManager/system-connections
+	BenchCache    string // defaults to benchCache (/var/cache/lab-bench)
 	Bless         string // defaults to asahi-bless
 	AllowLocal    bool   // true for CLI `lab-agent ab-flash`, false for labd commands
 	SkipBlessNext bool   // true when daemon arms asahi-bless --next in afterAck.check
@@ -812,7 +812,7 @@ func (f *ABFlasher) mountAndInjectOverlay(ctx context.Context, cfg *ABConfig, sp
 		return err
 	}
 
-	if err := f.mount(ctx, "subvol=@", f.partDev(cfg.RootPartUUID), mnt); err != nil {
+	if err := f.mount(ctx, "subvol=@,nodev,nosuid", f.partDev(cfg.RootPartUUID), mnt); err != nil {
 		_ = os.Remove(mnt)
 		return err
 	}
@@ -912,7 +912,7 @@ func ensureDirInsideRoot(root, relDir string, perm os.FileMode) (string, error) 
 }
 
 // resolveFileInsideRoot ensures the parent directory chain has no symlinks and
-// refuses if the final target path itself is a symlink.
+// refuses if the final target path itself is a symlink or any other non-regular file.
 func resolveFileInsideRoot(root, relFile string, dirPerm os.FileMode) (string, error) {
 	clean := path.Clean(strings.TrimPrefix(filepath.ToSlash(relFile), "/"))
 	if clean == "." || clean == "" || strings.HasPrefix(clean, "..") {
@@ -923,8 +923,8 @@ func resolveFileInsideRoot(root, relFile string, dirPerm os.FileMode) (string, e
 		return "", err
 	}
 	full := filepath.Join(dir, path.Base(clean))
-	if st, err := os.Lstat(full); err == nil && st.Mode()&os.ModeSymlink != 0 {
-		return "", fmt.Errorf("refusing symlink target %s inside Slot B @", full)
+	if err := refuseNonRegularTarget(full); err != nil {
+		return "", err
 	}
 	return full, nil
 }
@@ -1129,22 +1129,39 @@ WantedBy=graphical.target
 	return nil
 }
 
-func refuseSymlinkTarget(dst string) error {
-	if st, err := os.Lstat(dst); err == nil && st.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("refusing symlink target %s inside Slot B @", dst)
+func refuseNonRegularTarget(dst string) error {
+	st, err := os.Lstat(dst)
+	if err == nil {
+		if st.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing symlink target %s inside Slot B @", dst)
+		}
+		if !st.Mode().IsRegular() {
+			return fmt.Errorf("refusing non-regular target %s (%s) inside Slot B @", dst, st.Mode().Type())
+		}
+		return nil
+	}
+	if !os.IsNotExist(err) {
+		return err
 	}
 	return nil
 }
 
-// writeFileNoFollow writes data to dst without following a symlink at dst
-// (enforced atomically by O_NOFOLLOW as well as Lstat).
+// writeFileNoFollow writes data to dst without following a symlink or opening
+// an existing non-regular target (e.g. device node or FIFO) at dst.
 func writeFileNoFollow(dst string, data []byte, perm os.FileMode) error {
-	if err := refuseSymlinkTarget(dst); err != nil {
+	if err := refuseNonRegularTarget(dst); err != nil {
 		return err
 	}
 	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, perm)
 	if err != nil {
 		return err
+	}
+	if fi, serr := f.Stat(); serr != nil {
+		_ = f.Close()
+		return serr
+	} else if !fi.Mode().IsRegular() {
+		_ = f.Close()
+		return fmt.Errorf("refusing non-regular target %s (%s) inside Slot B @", dst, fi.Mode().Type())
 	}
 	_, werr := f.Write(data)
 	cerr := f.Close()
@@ -1155,9 +1172,9 @@ func writeFileNoFollow(dst string, data []byte, perm os.FileMode) error {
 }
 
 // copyFileNoFollow copies regular file src into dst without following a symlink
-// at dst (enforced atomically by O_NOFOLLOW).
+// or opening an existing non-regular target (e.g. device node or FIFO) at dst.
 func copyFileNoFollow(src, dst string, perm os.FileMode) error {
-	if err := refuseSymlinkTarget(dst); err != nil {
+	if err := refuseNonRegularTarget(dst); err != nil {
 		return err
 	}
 	in, err := os.Open(src)
@@ -1168,6 +1185,13 @@ func copyFileNoFollow(src, dst string, perm os.FileMode) error {
 	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, perm)
 	if err != nil {
 		return err
+	}
+	if fi, serr := out.Stat(); serr != nil {
+		_ = out.Close()
+		return serr
+	} else if !fi.Mode().IsRegular() {
+		_ = out.Close()
+		return fmt.Errorf("refusing non-regular target %s (%s) inside Slot B @", dst, fi.Mode().Type())
 	}
 	_, cerr := io.Copy(out, in)
 	cherr := out.Chmod(perm)
@@ -1184,7 +1208,7 @@ func copyFileNoFollow(src, dst string, perm os.FileMode) error {
 func stageOfflineInput(ctx context.Context, ref, inputsDst string, allowLocal bool, fetch Fetcher) (string, error) {
 	if reSHA256.MatchString(ref) {
 		dst := filepath.Join(inputsDst, ref)
-		if err := refuseSymlinkTarget(dst); err != nil {
+		if err := refuseNonRegularTarget(dst); err != nil {
 			return "", err
 		}
 		if _, err := os.Lstat(dst); err == nil {

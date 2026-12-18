@@ -95,19 +95,51 @@ type ioWriterCloser interface {
 	Close() error
 }
 
+type abProvisionDeps struct {
+	logDir      string
+	statusPath  string
+	omarchyPath string
+	groupsFile  string
+	sudoersDir  string
+	runCmd      func(ctx context.Context, stdin, name string, args ...string) ([]byte, error)
+	autologin   func(username string, say func(string, ...any)) error
+}
+
+func defaultABProvisionDeps() abProvisionDeps {
+	return abProvisionDeps{
+		logDir:      abSlotBLogDir,
+		statusPath:  abSlotBProvStatus,
+		omarchyPath: "/usr/share/omarchy",
+		groupsFile:  "/var/lib/omarchy/provisioning/groups",
+		sudoersDir:  "/etc/sudoers.d",
+		runCmd: func(ctx context.Context, stdin, name string, args ...string) ([]byte, error) {
+			cmd := exec.CommandContext(ctx, name, args...)
+			if stdin != "" {
+				cmd.Stdin = strings.NewReader(stdin)
+			}
+			return cmd.CombinedOutput()
+		},
+		autologin: configureSlotBAutologin,
+	}
+}
+
 // RunABProvision runs on Slot B after omarchy-mac-first-boot.service and
 // before display-manager.service. It creates the disposable `labtest` user,
 // runs Omarchy's user finalization step, configures SDDM autologin, and turns
 // on Omarchy stay-awake so GUI tests find an unlocked Wayland session.
 func RunABProvision(ctx context.Context, specPath string) error {
+	return runABProvision(ctx, specPath, defaultABProvisionDeps())
+}
+
+func runABProvision(ctx context.Context, specPath string, deps abProvisionDeps) error {
 	spec, err := loadABRunSpec(specPath)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(abSlotBLogDir, 0o755); err != nil {
+	if err := os.MkdirAll(deps.logDir, 0o755); err != nil {
 		return err
 	}
-	logPath := filepath.Join(abSlotBLogDir, "provision.log")
+	logPath := filepath.Join(deps.logDir, "provision.log")
 	logf, _ := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if logf != nil {
 		defer logf.Close()
@@ -121,33 +153,33 @@ func RunABProvision(ctx context.Context, specPath string) error {
 
 	if spec.NoGUI {
 		say("no_gui=true: skipping disposable GUI user provisioning")
-		writeProvisionStatus(abProvisionStatus{OK: true})
+		writeProvisionStatusTo(deps.statusPath, abProvisionStatus{OK: true})
 		return nil
 	}
 
-	if err := provisionDisposableGUIUser(ctx, abSlotBUser, say); err != nil {
+	if err := provisionDisposableGUIUser(ctx, abSlotBUser, deps, say); err != nil {
 		say("ERROR: %v", err)
-		writeProvisionStatus(abProvisionStatus{OK: false, User: abSlotBUser, Error: err.Error()})
+		writeProvisionStatusTo(deps.statusPath, abProvisionStatus{OK: false, User: abSlotBUser, Error: err.Error()})
 		// Exit 0 so maclab-ab-runner.service still runs, records ProvisionError
 		// into result.json, and reboots cleanly back to Slot A.
 		return nil
 	}
 	say("disposable GUI user %s provisioned and autologin configured", abSlotBUser)
-	writeProvisionStatus(abProvisionStatus{OK: true, User: abSlotBUser})
+	writeProvisionStatusTo(deps.statusPath, abProvisionStatus{OK: true, User: abSlotBUser})
 	return nil
 }
 
-func provisionDisposableGUIUser(ctx context.Context, username string, say func(string, ...any)) error {
-	groups := collectProvisioningGroups("/var/lib/omarchy/provisioning/groups")
+func provisionDisposableGUIUser(ctx context.Context, username string, deps abProvisionDeps, say func(string, ...any)) error {
+	groups := collectProvisioningGroups(deps.groupsFile)
 	groupArg := strings.Join(groups, ",")
 	say("creating user %s with groups=%s", username, groupArg)
 
-	if err := exec.CommandContext(ctx, "id", "-u", username).Run(); err != nil {
-		if out, err := exec.CommandContext(ctx, "useradd", "-m", "-G", groupArg, "-s", "/bin/bash", "-c", "Omarchy Lab Test", username).CombinedOutput(); err != nil {
+	if _, err := deps.runCmd(ctx, "", "id", "-u", username); err != nil {
+		if out, err := deps.runCmd(ctx, "", "useradd", "-m", "-G", groupArg, "-s", "/bin/bash", "-c", "Omarchy Lab Test", username); err != nil {
 			return fmt.Errorf("useradd %s: %v: %s", username, err, strings.TrimSpace(string(out)))
 		}
 	} else {
-		if out, err := exec.CommandContext(ctx, "usermod", "-aG", groupArg, username).CombinedOutput(); err != nil {
+		if out, err := deps.runCmd(ctx, "", "usermod", "-aG", groupArg, username); err != nil {
 			return fmt.Errorf("usermod %s: %v: %s", username, err, strings.TrimSpace(string(out)))
 		}
 	}
@@ -156,27 +188,25 @@ func provisionDisposableGUIUser(ctx context.Context, username string, say func(s
 	var pwBytes [12]byte
 	_, _ = rand.Read(pwBytes[:])
 	pw := hex.EncodeToString(pwBytes[:])
-	chp := exec.CommandContext(ctx, "chpasswd")
-	chp.Stdin = strings.NewReader(fmt.Sprintf("%s:%s\n", username, pw))
-	if out, err := chp.CombinedOutput(); err != nil {
+	if out, err := deps.runCmd(ctx, fmt.Sprintf("%s:%s\n", username, pw), "chpasswd"); err != nil {
 		return fmt.Errorf("chpasswd %s: %v: %s", username, err, strings.TrimSpace(string(out)))
 	}
 
 	// Ensure wheel sudoers drop-in matches omarchy-provision-owner.
-	if err := os.MkdirAll("/etc/sudoers.d", 0o750); err != nil {
+	if err := os.MkdirAll(deps.sudoersDir, 0o750); err != nil {
 		return err
 	}
-	if err := os.WriteFile("/etc/sudoers.d/00-omarchy-wheel", []byte("%wheel ALL=(ALL:ALL) ALL\n"), 0o440); err != nil {
+	if err := os.WriteFile(filepath.Join(deps.sudoersDir, "00-omarchy-wheel"), []byte("%wheel ALL=(ALL:ALL) ALL\n"), 0o440); err != nil {
 		return err
 	}
 
 	// Run Omarchy's offline user finalization if present.
-	omarchyPath := "/usr/share/omarchy"
+	omarchyPath := deps.omarchyPath
 	provBin := filepath.Join(omarchyPath, "bin/omarchy-provision-user")
 	if _, err := os.Stat(provBin); err == nil {
 		home := "/home/" + username
 		say("running %s --force --first-install", provBin)
-		cmd := exec.CommandContext(ctx, "runuser", "-u", username, "--", "env",
+		if out, err := deps.runCmd(ctx, "", "runuser", "-u", username, "--", "env",
 			"HOME="+home,
 			"USER="+username,
 			"LOGNAME="+username,
@@ -186,12 +216,11 @@ func provisionDisposableGUIUser(ctx context.Context, username string, say func(s
 			"OMARCHY_SETUP_CONTEXT=provision-owner",
 			"OMARCHY_USER_NAME=Omarchy Lab Test",
 			"OMARCHY_USER_EMAIL=labtest@omarchy.local",
-			"OMARCHY_INSTALL_LOG_FILE="+filepath.Join(abSlotBLogDir, "provision-user.log"),
+			"OMARCHY_INSTALL_LOG_FILE="+filepath.Join(deps.logDir, "provision-user.log"),
 			"OMARCHY_LOG_TO_STDOUT=1",
 			provBin, "--force", "--first-install",
-		)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			say("omarchy-provision-user returned error (continuing): %v\n%s", err, lastLines(string(out), 30))
+		); err != nil {
+			return fmt.Errorf("omarchy-provision-user: %v: %s", err, lastLines(string(out), 30))
 		}
 	} else {
 		say("warning: %s not found; skipping omarchy-provision-user", provBin)
@@ -199,14 +228,14 @@ func provisionDisposableGUIUser(ctx context.Context, username string, say func(s
 
 	// Configure autologin for both greetd (current Omarchy images) and SDDM
 	// (older Omarchy images) before display-manager.service starts.
-	if err := configureSlotBAutologin(username, say); err != nil {
+	if err := deps.autologin(username, say); err != nil {
 		return err
 	}
 
 	// Disable idle lock / screensaver via Omarchy stay-awake indicator.
 	stayDir := filepath.Join("/home", username, ".local/state/omarchy/indicators")
-	if err := exec.CommandContext(ctx, "runuser", "-u", username, "--", "sh", "-c",
-		"mkdir -p '"+stayDir+"' && touch '"+stayDir+"/stay-awake'").Run(); err != nil {
+	if _, err := deps.runCmd(ctx, "", "runuser", "-u", username, "--", "sh", "-c",
+		"mkdir -p '"+stayDir+"' && touch '"+stayDir+"/stay-awake'"); err != nil {
 		say("warning: could not set stay-awake for %s: %v", username, err)
 	}
 	return nil
@@ -302,10 +331,10 @@ func collectProvisioningGroups(groupsFile string) []string {
 	return groups
 }
 
-func writeProvisionStatus(st abProvisionStatus) {
+func writeProvisionStatusTo(statusPath string, st abProvisionStatus) {
 	b, _ := json.MarshalIndent(st, "", "  ")
-	_ = os.MkdirAll(filepath.Dir(abSlotBProvStatus), 0o755)
-	_ = replaceFile(abSlotBProvStatus, append(b, '\n'))
+	_ = os.MkdirAll(filepath.Dir(statusPath), 0o755)
+	_ = replaceFile(statusPath, append(b, '\n'))
 }
 
 // RunABTests runs inside Slot B (maclab-ab-runner.service): collects boot-chain
