@@ -375,9 +375,11 @@ func TestImageJobFailureModes(t *testing.T) {
 		beforeBoot, _, _ := l.sim.Identity()
 		gate := make(chan struct{})
 		started := make(chan struct{})
+		canceled := make(chan struct{})
 		l.sim.SetImageBehavior(&agent.SimImageBehavior{
 			FlashGate:       gate,
 			FlashStarted:    started,
+			FlashCanceled:   canceled,
 			IgnoreCtxCancel: true,
 		})
 		j, code, err := l.s.submit(imageTestMaintainer, api.JobSpec{
@@ -394,9 +396,14 @@ func TestImageJobFailureModes(t *testing.T) {
 		if done.Outcome != api.OutcomeInfra {
 			t.Fatalf("outcome = %s (%s), want infra_error on flash timeout", done.Outcome, done.Summary)
 		}
-		// Now let FlashImage finish after labd timed out and delivered Cancel:
-		// imageFlash checks ctx.Err() before arming, so Slot B is never armed
-		// and the Mac never reboots.
+		// Wait until CheckinResponse.Cancel reaches the agent before letting
+		// FlashImage finish, then verify imageFlash skips arming when ctx is canceled.
+		select {
+		case <-canceled:
+		case <-time.After(5 * time.Second):
+			close(gate)
+			t.Fatal("agent CmdImageFlash ctx was not canceled after flash timeout")
+		}
 		close(gate)
 		l.waitDevice(func(d api.Device) bool {
 			v := l.s.dev(l.name)

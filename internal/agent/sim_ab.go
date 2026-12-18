@@ -142,6 +142,19 @@ func (s *Sim) FlashImage(ctx context.Context, job string, a api.ImageFlashArgs, 
 	}
 	if b != nil && b.FlashGate != nil {
 		if b.IgnoreCtxCancel {
+			if b.FlashCanceled != nil {
+				go func() {
+					select {
+					case <-ctx.Done():
+						select {
+						case <-b.FlashCanceled:
+						default:
+							close(b.FlashCanceled)
+						}
+					case <-b.FlashGate:
+					}
+				}()
+			}
 			<-b.FlashGate
 		} else {
 			select {
