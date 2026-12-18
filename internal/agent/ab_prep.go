@@ -30,11 +30,16 @@ type ABPrepOptions struct {
 	Log       func(string, ...any)
 
 	// Injectable hooks for unit tests (nil uses real Linux implementations).
-	Inspect    func(ctx context.Context) (*ABPrepStatus, error)
-	RelabelESP func(ctx context.Context, dev string) error
+	Inspect     func(ctx context.Context) (*ABPrepStatus, error)
+	RelabelESP  func(ctx context.Context, dev string) error
 	RelabelBoot func(ctx context.Context, dev string) error
-	RunLimine  func(ctx context.Context) error
-	IsRoot     func() bool
+	RunLimine   func(ctx context.Context) error
+	IsRoot      func() bool
+
+	// Unexported hooks for unit testing the default mount/relabel command sequences.
+	runCmd     func(ctx context.Context, name string, args ...string) ([]byte, error)
+	relabelFAT func(ctx context.Context, dev, fatID, label string) error
+	runE2fsck  func(ctx context.Context, dev string) error
 }
 
 // ABPrepStatus summarizes whether Slot A is safely isolated from Omarchy's
@@ -250,6 +255,20 @@ func PrepSlotA(ctx context.Context, o ABPrepOptions) (*ABPrepStatus, error) {
 	if isRoot == nil {
 		isRoot = func() bool { return os.Geteuid() == 0 }
 	}
+	runCmd := o.runCmd
+	if runCmd == nil {
+		runCmd = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			return exec.CommandContext(ctx, name, args...).CombinedOutput()
+		}
+	}
+	relabelFATFn := o.relabelFAT
+	if relabelFATFn == nil {
+		relabelFATFn = relabelFAT
+	}
+	runE2fsckFn := o.runE2fsck
+	if runE2fsckFn == nil {
+		runE2fsckFn = runE2fsck
+	}
 
 	st, err := inspect(ctx)
 	if err != nil {
@@ -346,68 +365,99 @@ func PrepSlotA(ctx context.Context, o ABPrepOptions) (*ABPrepStatus, error) {
 	}
 
 	// 2. Re-UUID /boot/efi if it still has stock 4F4D-5801, committing /etc/fstab
-	//    immediately after relabel so a later /boot failure never strands fstab.
+	//    and pending-rebuild immediately after relabel (before remount) so a
+	//    remount or later /boot failure can never strand Slot A's fstab.
 	if !st.ESPIsolated && st.ESPDevice != "" {
 		say("re-UUIDing Slot A ESP %s -> %s (%s)", st.ESPDevice, slotADefaultESPUUID, slotADefaultESPLabel)
 		if o.RelabelESP != nil {
 			if err := o.RelabelESP(ctx, st.ESPDevice); err != nil {
 				return st, err
 			}
+			if err := updateFstab(OmarchyStockESPUUID, slotADefaultESPUUID); err != nil {
+				return st, err
+			}
+			if err := markRebuildPending(); err != nil {
+				return st, fmt.Errorf("record pending rebuild state: %w", err)
+			}
 		} else {
-			if out, err := exec.CommandContext(ctx, "umount", "/boot/efi").CombinedOutput(); err != nil {
+			if out, err := runCmd(ctx, "umount", "/boot/efi"); err != nil {
 				return st, fmt.Errorf("umount /boot/efi: %v: %s", err, strings.TrimSpace(string(out)))
 			}
-			relabelErr := relabelFAT(ctx, st.ESPDevice, slotADefaultESPFATID, slotADefaultESPLabel)
-			if mout, merr := exec.CommandContext(ctx, "mount", st.ESPDevice, "/boot/efi").CombinedOutput(); merr != nil {
-				return st, fmt.Errorf("remount /boot/efi after relabel (%v): %v: %s", relabelErr, merr, strings.TrimSpace(string(mout)))
+			relabelErr := relabelFATFn(ctx, st.ESPDevice, slotADefaultESPFATID, slotADefaultESPLabel)
+			var commitErr error
+			if relabelErr == nil {
+				if err := updateFstab(OmarchyStockESPUUID, slotADefaultESPUUID); err != nil {
+					commitErr = err
+				} else if err := markRebuildPending(); err != nil {
+					commitErr = fmt.Errorf("record pending rebuild state: %w", err)
+				}
+			}
+			var remountErr error
+			if mout, merr := runCmd(ctx, "mount", st.ESPDevice, "/boot/efi"); merr != nil {
+				remountErr = fmt.Errorf("remount /boot/efi after relabel (%v): %v: %s", relabelErr, merr, strings.TrimSpace(string(mout)))
 			}
 			if relabelErr != nil {
 				return st, relabelErr
 			}
-		}
-		if err := updateFstab(OmarchyStockESPUUID, slotADefaultESPUUID); err != nil {
-			return st, err
-		}
-		if err := markRebuildPending(); err != nil {
-			return st, fmt.Errorf("record pending rebuild state: %w", err)
+			if commitErr != nil {
+				return st, commitErr
+			}
+			if remountErr != nil {
+				return st, remountErr
+			}
 		}
 	}
 
 	// 3. Re-UUID /boot if it still has stock Omarchy Boot UUID. Run e2fsck -f -p
 	//    before tune2fs -U (required for metadata_csum ext4) and commit /etc/fstab
-	//    immediately on success.
+	//    and pending-rebuild immediately after tune2fs (before remounts) so a
+	//    remount failure never strands Slot A's fstab on the old UUID.
 	if !st.BootIsolated && st.BootDevice != "" {
 		say("re-UUIDing Slot A /boot %s -> %s (%s)", st.BootDevice, slotADefaultBootUUID, slotADefaultBootLabel)
 		if o.RelabelBoot != nil {
 			if err := o.RelabelBoot(ctx, st.BootDevice); err != nil {
 				return st, err
 			}
+			if err := updateFstab(OmarchyStockBootUUID, slotADefaultBootUUID); err != nil {
+				return st, err
+			}
+			if err := markRebuildPending(); err != nil {
+				return st, fmt.Errorf("record pending rebuild state: %w", err)
+			}
 		} else {
 			unmountedESP := false
 			if st.ESPDevice != "" {
-				if exec.CommandContext(ctx, "umount", "/boot/efi").Run() == nil {
+				if _, err := runCmd(ctx, "umount", "/boot/efi"); err == nil {
 					unmountedESP = true
 				}
 			}
-			if out, err := exec.CommandContext(ctx, "umount", "/boot").CombinedOutput(); err != nil {
+			if out, err := runCmd(ctx, "umount", "/boot"); err != nil {
 				if unmountedESP {
-					_ = exec.CommandContext(ctx, "mount", st.ESPDevice, "/boot/efi").Run()
+					_, _ = runCmd(ctx, "mount", st.ESPDevice, "/boot/efi")
 				}
 				return st, fmt.Errorf("umount /boot: %v: %s", err, strings.TrimSpace(string(out)))
 			}
-			fsckErr := runE2fsck(ctx, st.BootDevice)
+			fsckErr := runE2fsckFn(ctx, st.BootDevice)
 			var tuneErr error
 			if fsckErr == nil {
-				if out, err := exec.CommandContext(ctx, "tune2fs", "-U", slotADefaultBootUUID, "-L", slotADefaultBootLabel, st.BootDevice).CombinedOutput(); err != nil {
+				if out, err := runCmd(ctx, "tune2fs", "-U", slotADefaultBootUUID, "-L", slotADefaultBootLabel, st.BootDevice); err != nil {
 					tuneErr = fmt.Errorf("tune2fs %s: %v: %s", st.BootDevice, err, strings.TrimSpace(string(out)))
 				}
 			}
-			if mout, merr := exec.CommandContext(ctx, "mount", st.BootDevice, "/boot").CombinedOutput(); merr != nil {
-				return st, fmt.Errorf("remount /boot after tune2fs (%v / %v): %v: %s", fsckErr, tuneErr, merr, strings.TrimSpace(string(mout)))
+			var commitErr error
+			if fsckErr == nil && tuneErr == nil {
+				if err := updateFstab(OmarchyStockBootUUID, slotADefaultBootUUID); err != nil {
+					commitErr = err
+				} else if err := markRebuildPending(); err != nil {
+					commitErr = fmt.Errorf("record pending rebuild state: %w", err)
+				}
 			}
-			if unmountedESP {
-				if mout, merr := exec.CommandContext(ctx, "mount", st.ESPDevice, "/boot/efi").CombinedOutput(); merr != nil {
-					return st, fmt.Errorf("remount /boot/efi after /boot relabel: %v: %s", merr, strings.TrimSpace(string(mout)))
+			var remountErr error
+			if mout, merr := runCmd(ctx, "mount", st.BootDevice, "/boot"); merr != nil {
+				remountErr = fmt.Errorf("remount /boot after tune2fs (%v / %v): %v: %s", fsckErr, tuneErr, merr, strings.TrimSpace(string(mout)))
+			} else if unmountedESP {
+				if mout, merr := runCmd(ctx, "mount", st.ESPDevice, "/boot/efi"); merr != nil {
+					remountErr = fmt.Errorf("remount /boot/efi after /boot relabel: %v: %s", merr, strings.TrimSpace(string(mout)))
 				}
 			}
 			if fsckErr != nil {
@@ -416,12 +466,12 @@ func PrepSlotA(ctx context.Context, o ABPrepOptions) (*ABPrepStatus, error) {
 			if tuneErr != nil {
 				return st, tuneErr
 			}
-		}
-		if err := updateFstab(OmarchyStockBootUUID, slotADefaultBootUUID); err != nil {
-			return st, err
-		}
-		if err := markRebuildPending(); err != nil {
-			return st, fmt.Errorf("record pending rebuild state: %w", err)
+			if commitErr != nil {
+				return st, commitErr
+			}
+			if remountErr != nil {
+				return st, remountErr
+			}
 		}
 	}
 

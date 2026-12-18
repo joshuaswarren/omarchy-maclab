@@ -318,10 +318,10 @@ func main() {
 		if err == nil {
 			b, _ := json.MarshalIndent(res, "", "  ")
 			fmt.Println(string(b))
-			if !*noReboot {
+			err = finishLocalABFlash(ctx, *noReboot, func() error {
 				fmt.Println("Rebooting into Slot B...")
-				err = exec.Command("systemctl", "reboot").Run()
-			}
+				return exec.Command("systemctl", "reboot").Run()
+			}, flasher.CancelSlotBNext)
 		}
 	case "ab-harvest":
 		cfgPath := fs.String("config", agent.ABConfigPath, "path to ab.json")
@@ -491,6 +491,21 @@ func confirmLeaving() bool {
 	var answer string
 	fmt.Scanln(&answer)
 	return strings.EqualFold(strings.TrimSpace(answer), "y") || strings.EqualFold(strings.TrimSpace(answer), "yes")
+}
+
+func finishLocalABFlash(ctx context.Context, noReboot bool, reboot func() error, cancelNext func(context.Context) error) error {
+	if noReboot {
+		return nil
+	}
+	if err := reboot(); err != nil {
+		if cancelNext != nil {
+			if cerr := cancelNext(context.Background()); cerr != nil {
+				return fmt.Errorf("reboot into Slot B: %w (and cancelling Slot B one-shot failed: %v)", err, cerr)
+			}
+		}
+		return err
+	}
+	return nil
 }
 
 type stringListFlag []string

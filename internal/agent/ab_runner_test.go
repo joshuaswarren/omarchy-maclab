@@ -1,13 +1,18 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/omacom/omarchy-maclab/internal/api"
 )
 
 func TestRunABProvisionRecordsErrorWhenOmarchyProvisionUserFails(t *testing.T) {
@@ -138,4 +143,94 @@ func TestRunABProvisionSucceedsWhenOmarchyProvisionUserSucceeds(t *testing.T) {
 	if !provCalled || !autologinCalled {
 		t.Fatalf("expected provCalled=%v and autologinCalled=%v to both be true", provCalled, autologinCalled)
 	}
+}
+
+func TestRunABTestsEnforcesRequireWatchdog(t *testing.T) {
+	t.Run("refuses RequireWatchdog test when watchdog marker is absent", func(t *testing.T) {
+		root := t.TempDir()
+		called := false
+		results := runABTestSpecs(context.Background(), &ABRunSpec{
+			RunID: "ab-wd-missing",
+			Tests: []api.TestSpec{
+				{Name: "dangerous", Builtin: "boot-health", RequireWatchdog: true},
+				{Name: "safe", Builtin: "boot-health", RequireWatchdog: false},
+			},
+		}, abTestRunDeps{
+			logDir:       filepath.Join(root, "log"),
+			watchdogMark: filepath.Join(root, "watchdog-ready"),
+			watchdogWait: 20 * time.Millisecond,
+			runTest: func(ctx context.Context, runID string, ts api.TestSpec, outDir string) api.TestResult {
+				if ts.Name == "dangerous" {
+					called = true
+				}
+				return api.TestResult{Name: ts.Name, Passed: true}
+			},
+		})
+		if called {
+			t.Fatal("RequireWatchdog test executed even though Slot B watchdog was not held")
+		}
+		if len(results) != 2 {
+			t.Fatalf("got %d results, want 2", len(results))
+		}
+		if results[0].Passed || !strings.Contains(results[0].Error, "agent-held watchdog required") {
+			t.Fatalf("dangerous test result = %+v, want Passed=false with watchdog required error", results[0])
+		}
+		if !results[1].Passed {
+			t.Fatalf("non-watchdog test should still pass, got %+v", results[1])
+		}
+	})
+
+	t.Run("RunABDeadline marks watchdog ready while held and allows RequireWatchdog test", func(t *testing.T) {
+		root := t.TempDir()
+		specPath := filepath.Join(root, "run.json")
+		specBytes, _ := json.Marshal(ABRunSpec{RunID: "ab-wd-ok", RunDeadlineSec: 30})
+		if err := os.WriteFile(specPath, specBytes, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		markPath := filepath.Join(root, "watchdog-ready")
+
+		ctx, cancel := context.WithCancel(context.Background())
+		doneCh := make(chan error, 1)
+		go func() {
+			doneCh <- runABDeadline(ctx, specPath, abDeadlineDeps{
+				openWatchdog: func() (io.Writer, error) { return &bytes.Buffer{}, nil },
+				pingInit:     func(context.Context) error { return nil },
+				logDir:       filepath.Join(root, "log"),
+				watchdogMark: markPath,
+			})
+		}()
+
+		results := runABTestSpecs(context.Background(), &ABRunSpec{
+			RunID: "ab-wd-ok",
+			Tests: []api.TestSpec{{Name: "wd-test", Builtin: "boot-health", RequireWatchdog: true}},
+		}, abTestRunDeps{
+			logDir:       filepath.Join(root, "log"),
+			watchdogMark: markPath,
+			watchdogWait: 2 * time.Second,
+			runTest: func(ctx context.Context, runID string, ts api.TestSpec, outDir string) api.TestResult {
+				return api.TestResult{Name: ts.Name, Passed: true}
+			},
+		})
+		if len(results) != 1 || !results[0].Passed {
+			cancel()
+			<-doneCh
+			t.Fatalf("expected RequireWatchdog test to pass once deadline holds watchdog, got %+v", results)
+		}
+		if !slotBWatchdogHeld(markPath) {
+			cancel()
+			<-doneCh
+			t.Fatalf("expected watchdog marker %s to be held while RunABDeadline is running", markPath)
+		}
+		cancel()
+		<-doneCh
+		// Give the watchdog goroutine a moment to clean up its marker.
+		deadline := time.Now().Add(time.Second)
+		for time.Now().Before(deadline) {
+			if _, err := os.Stat(markPath); os.IsNotExist(err) {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("watchdog marker %s was not removed after RunABDeadline exited", markPath)
+	})
 }

@@ -52,7 +52,7 @@ func (l *Linux) HarvestImage(ctx context.Context, job, runID, outDir string) (*a
 }
 
 func (a *Agent) imageFlash(ctx context.Context, c api.Command, fetch Fetcher) (any, *afterAck, error) {
-	if a.cfg.Enrollment.IsVolunteer() || a.kind == api.KindVolunteer {
+	if a.volunteer() {
 		return nil, nil, stageUnchanged(errors.New("A/B image flashing is refused on a Volunteer's Mac"))
 	}
 	im, ok := a.sys.(abImager)

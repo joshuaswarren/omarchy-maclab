@@ -1001,4 +1001,60 @@ func TestImageJobFailureModes(t *testing.T) {
 			t.Fatalf("j3 outcome = %s (%s), want canceled", done3.Outcome, done3.Summary)
 		}
 	})
+
+	t.Run("queued image job refuses flash if OOB Sighting is lost before execution", func(t *testing.T) {
+		l := newLabWith(t, labConfig{oob: true})
+		l.baseline()
+		takeTestLease(t, l, imageTestMaintainer, "tester")
+
+		// Hold the device busy with j1 so j2 queues after passing admission with a Sighting.
+		gate1 := make(chan struct{})
+		started1 := make(chan struct{})
+		l.sim.SetImageBehavior(&agent.SimImageBehavior{
+			FlashGate:    gate1,
+			FlashStarted: started1,
+		})
+		j1, code, err := l.s.submit(imageTestMaintainer, api.JobSpec{
+			Device: l.name,
+			Holder: "tester",
+			Image:  &api.ImageJobSpec{Source: api.ImageSource{Channel: "edge"}},
+		}, "")
+		if err != nil {
+			t.Fatalf("submit j1 (%d): %v", code, err)
+		}
+		<-started1
+
+		j2, code, err := l.s.submit(imageTestMaintainer, api.JobSpec{
+			Device: l.name,
+			Holder: "tester",
+			Image:  &api.ImageJobSpec{Source: api.ImageSource{Channel: "edge"}},
+		}, "")
+		if err != nil {
+			t.Fatalf("submit j2 (%d): %v", code, err)
+		}
+
+		// Unplug the OOB cable while j2 is queued and let labd drop the Sighting,
+		// then release j1 and confirm j2 refuses to flash without a Sighting.
+		l.oob.unplug(portRight)
+		l.sight()
+		if _, ok := l.s.cables.of(l.name); ok {
+			t.Fatal("expected Sighting to drop after unplugging OOB cable")
+		}
+		started2 := make(chan struct{})
+		l.sim.SetImageBehavior(&agent.SimImageBehavior{
+			FlashStarted: started2,
+		})
+		close(gate1)
+
+		_ = l.wait(j1.ID, 15*time.Second)
+		done2 := l.wait(j2.ID, 15*time.Second)
+		select {
+		case <-started2:
+			t.Fatal("j2 sent CmdImageFlash even though OOB Sighting was lost while queued")
+		default:
+		}
+		if done2.Outcome != api.OutcomeInfra || !strings.Contains(done2.Summary, "Sighting") {
+			t.Fatalf("j2 outcome = %s (%s), want infra_error refusing flash without Sighting", done2.Outcome, done2.Summary)
+		}
+	})
 }

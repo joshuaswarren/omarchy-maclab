@@ -24,14 +24,15 @@ import (
 
 const (
 	// Paths inside Slot B's `@` root subvolume.
-	abSlotBBinPath    = "/usr/local/lib/maclab-ab/lab-agent"
-	abSlotBStateDir   = "/var/lib/maclab-ab"
-	abSlotBSpecPath   = "/var/lib/maclab-ab/run.json"
-	abSlotBInputsDir  = "/var/lib/maclab-ab/inputs"
-	abSlotBProvStatus = "/var/lib/maclab-ab/provision-status.json"
-	abSlotBLogDir     = "/var/log/maclab-ab"
-	abSlotBResultPath = "/var/log/maclab-ab/result.json"
-	abSlotBUser       = "labtest"
+	abSlotBBinPath       = "/usr/local/lib/maclab-ab/lab-agent"
+	abSlotBStateDir      = "/var/lib/maclab-ab"
+	abSlotBSpecPath      = "/var/lib/maclab-ab/run.json"
+	abSlotBInputsDir     = "/var/lib/maclab-ab/inputs"
+	abSlotBProvStatus    = "/var/lib/maclab-ab/provision-status.json"
+	abSlotBWatchdogReady = "/run/maclab-ab-watchdog-ready"
+	abSlotBLogDir        = "/var/log/maclab-ab"
+	abSlotBResultPath    = "/var/log/maclab-ab/result.json"
+	abSlotBUser          = "labtest"
 
 	// File in Slot A's WorkDir recording the active/last flashed A/B run.
 	abActiveStateFile = "ab-active.json"

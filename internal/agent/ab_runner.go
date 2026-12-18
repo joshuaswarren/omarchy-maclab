@@ -7,10 +7,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/omacom/omarchy-maclab/internal/api"
@@ -22,11 +26,33 @@ type abProvisionStatus struct {
 	Error string `json:"error,omitempty"`
 }
 
+type abDeadlineDeps struct {
+	openWatchdog func() (io.Writer, error)
+	pingInit     func(context.Context) error
+	logDir       string
+	watchdogMark string
+	forceReboot  func()
+}
+
 // RunABDeadline runs early on Slot B (maclab-ab-deadline.service). It opens
 // the hardware watchdog (/dev/watchdog0) and feeds it while PID 1 answers up
 // to the run's hard deadline, then forces a reboot back to Slot A if the test
 // runner has not already rebooted.
 func RunABDeadline(ctx context.Context, specPath string) error {
+	sys := &Linux{WorkDir: abSlotBStateDir}
+	return runABDeadline(ctx, specPath, abDeadlineDeps{
+		openWatchdog: sys.OpenWatchdog,
+		pingInit:     sys.PingInit,
+		logDir:       abSlotBLogDir,
+		watchdogMark: abSlotBWatchdogReady,
+		forceReboot: func() {
+			_ = exec.Command("sync").Run()
+			_ = exec.Command("systemctl", "reboot", "--force").Run()
+		},
+	})
+}
+
+func runABDeadline(ctx context.Context, specPath string, deps abDeadlineDeps) error {
 	spec, err := loadABRunSpec(specPath)
 	if err != nil {
 		spec = &ABRunSpec{RunDeadlineSec: defaultABRunDeadlineSec}
@@ -36,22 +62,31 @@ func RunABDeadline(ctx context.Context, specPath string) error {
 		deadline = defaultABRunDeadlineSec * time.Second
 	}
 
-	sys := &Linux{WorkDir: abSlotBStateDir}
+	if deps.watchdogMark != "" {
+		_ = os.Remove(deps.watchdogMark)
+	}
+
 	var wd *labWatchdog
 	wdCtx, wdCancel := context.WithCancel(ctx)
-	defer wdCancel()
+	var wg sync.WaitGroup
+	defer func() {
+		wdCancel()
+		wg.Wait()
+	}()
 
 	// Keep trying to open /dev/watchdog0 until the deadline or cancellation so
 	// apple_wdt is picked up even if it probes later than 30s into first boot.
 	// Note: watchdog.open_timeout only protects once apple_wdt probes; earlier
 	// Stage 2 or pre-driver hangs require an oobd hard reset or manual power cycle.
+	wg.Add(1)
 	go func() {
+		defer wg.Done()
 		var w ioWriterCloser
 		for {
 			if wdCtx.Err() != nil {
 				return
 			}
-			f, oerr := sys.OpenWatchdog()
+			f, oerr := deps.openWatchdog()
 			if oerr == nil {
 				if c, ok := f.(ioWriterCloser); ok {
 					w = c
@@ -59,7 +94,14 @@ func RunABDeadline(ctx context.Context, specPath string) error {
 				wd = newLabWatchdog(f, time.Now)
 				done := wd.test(time.Now(), deadline)
 				defer done()
-				go wd.watchPID1(wdCtx, sys.PingInit)
+				if deps.watchdogMark != "" {
+					if err := os.MkdirAll(filepath.Dir(deps.watchdogMark), 0o755); err == nil {
+						if err := replaceFile(deps.watchdogMark, []byte(fmt.Sprintf("%d\n", os.Getpid()))); err == nil {
+							defer os.Remove(deps.watchdogMark)
+						}
+					}
+				}
+				go wd.watchPID1(wdCtx, deps.pingInit)
 				wd.feed(wdCtx)
 				if w != nil {
 					_ = w.Close()
@@ -80,12 +122,13 @@ func RunABDeadline(ctx context.Context, specPath string) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-timer.C:
-		_ = os.MkdirAll(abSlotBLogDir, 0o755)
+		_ = os.MkdirAll(deps.logDir, 0o755)
 		msg := fmt.Sprintf("maclab-ab-deadline: Slot B run %s exceeded %s ceiling at %s; forcing reboot to Slot A\n",
 			spec.RunID, deadline, time.Now().UTC().Format(time.RFC3339))
-		_ = os.WriteFile(filepath.Join(abSlotBLogDir, "deadline.txt"), []byte(msg), 0o644)
-		_ = exec.Command("sync").Run()
-		_ = exec.Command("systemctl", "reboot", "--force").Run()
+		_ = os.WriteFile(filepath.Join(deps.logDir, "deadline.txt"), []byte(msg), 0o644)
+		if deps.forceReboot != nil {
+			deps.forceReboot()
+		}
 		return nil
 	}
 }
@@ -422,12 +465,14 @@ func RunABTests(ctx context.Context, specPath string) error {
 	}
 	noopQuiet := func(context.Context, time.Duration) error { return nil }
 
-	for _, t := range spec.Tests {
-		testOutDir := filepath.Join(abSlotBLogDir, "test-"+t.Name)
-		_ = os.MkdirAll(testOutDir, 0o755)
-		tr := sys.RunTest(ctx, spec.RunID, t, offlineFetch, noopQuiet, testOutDir)
-		res.Tests = append(res.Tests, tr)
-	}
+	res.Tests = runABTestSpecs(ctx, spec, abTestRunDeps{
+		logDir:       abSlotBLogDir,
+		watchdogMark: abSlotBWatchdogReady,
+		watchdogWait: 10 * time.Second,
+		runTest: func(ctx context.Context, runID string, t api.TestSpec, outDir string) api.TestResult {
+			return sys.RunTest(ctx, runID, t, offlineFetch, noopQuiet, outDir)
+		},
+	})
 
 	res.DurationSec = time.Since(start).Seconds()
 
@@ -441,6 +486,74 @@ func RunABTests(ctx context.Context, specPath string) error {
 		_ = exec.Command("systemctl", "reboot").Run()
 	}
 	return nil
+}
+
+type abTestRunDeps struct {
+	logDir       string
+	watchdogMark string
+	watchdogWait time.Duration
+	runTest      func(ctx context.Context, runID string, t api.TestSpec, outDir string) api.TestResult
+}
+
+func runABTestSpecs(ctx context.Context, spec *ABRunSpec, deps abTestRunDeps) []api.TestResult {
+	var results []api.TestResult
+	for _, t := range spec.Tests {
+		if t.RequireWatchdog && !waitForSlotBWatchdog(ctx, deps.watchdogMark, deps.watchdogWait) {
+			results = append(results, api.TestResult{
+				Name:     t.Name,
+				Passed:   false,
+				ExitCode: -1,
+				Error:    fmt.Sprintf("test %s: agent-held watchdog required", t.Name),
+			})
+			continue
+		}
+		testOutDir := filepath.Join(deps.logDir, "test-"+t.Name)
+		_ = os.MkdirAll(testOutDir, 0o755)
+		tr := deps.runTest(ctx, spec.RunID, t, testOutDir)
+		results = append(results, tr)
+	}
+	return results
+}
+
+func slotBWatchdogHeld(markPath string) bool {
+	if markPath == "" {
+		return false
+	}
+	b, err := os.ReadFile(markPath)
+	if err != nil {
+		return false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || pid <= 0 {
+		return false
+	}
+	err = syscall.Kill(pid, 0)
+	return err == nil || err == syscall.EPERM
+}
+
+func waitForSlotBWatchdog(ctx context.Context, markPath string, wait time.Duration) bool {
+	if slotBWatchdogHeld(markPath) {
+		return true
+	}
+	if wait <= 0 {
+		return false
+	}
+	deadline := time.NewTimer(wait)
+	defer deadline.Stop()
+	tick := time.NewTicker(25 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-deadline.C:
+			return slotBWatchdogHeld(markPath)
+		case <-tick.C:
+			if slotBWatchdogHeld(markPath) {
+				return true
+			}
+		}
+	}
 }
 
 func loadABRunSpec(path string) (*ABRunSpec, error) {

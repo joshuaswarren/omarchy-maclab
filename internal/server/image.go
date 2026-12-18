@@ -119,8 +119,13 @@ func (r *jobRun) imageRun(ctx context.Context) (string, string) {
 	}
 
 	r.state(api.JobStaging)
-	if im.AllowNoOOB {
-		if _, sighted := r.s.cables.of(v.snapshot().Name); !sighted {
+	devName := v.snapshot().Name
+	if !im.AllowNoOOB {
+		if _, sighted := r.s.cables.of(devName); !sighted {
+			return api.OutcomeInfra, fmt.Sprintf("image flash refused: %s has no OOB Sighting at execution time (re-prove its cable or re-submit with --allow-no-oob)", devName)
+		}
+	} else {
+		if _, sighted := r.s.cables.of(devName); !sighted {
 			if !v.snapshot().Facts.Watchdog {
 				r.ev("A/B image: warning: running with --allow-no-oob and no hardware watchdog; a hang requires a manual power cycle")
 			} else {

@@ -883,3 +883,173 @@ func TestAgentImageFlashRefusesVolunteer(t *testing.T) {
 		})
 	}
 }
+
+func TestABPrepCommitsFstabBeforeRemountSoRemountFailureNeverStrandsSlotA(t *testing.T) {
+	t.Run("ESP remount failure still commits new ESP UUID to fstab", func(t *testing.T) {
+		root := t.TempDir()
+		fstabPath := filepath.Join(root, "etc/fstab")
+		if err := os.MkdirAll(filepath.Dir(fstabPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		origFstab := "UUID=" + OmarchyStockESPUUID + " /boot/efi vfat defaults 0 2\n" +
+			"UUID=" + slotADefaultBootUUID + " /boot ext4 defaults 0 2\n"
+		if err := os.WriteFile(fstabPath, []byte(origFstab), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		_, err := PrepSlotA(context.Background(), ABPrepOptions{
+			RootDir: root,
+			Apply:   true,
+			IsRoot:  func() bool { return true },
+			Inspect: func(context.Context) (*ABPrepStatus, error) {
+				return &ABPrepStatus{
+					ESPUUID:      OmarchyStockESPUUID,
+					BootUUID:     slotADefaultBootUUID,
+					RootUUID:     "11111111-2222-3333-4444-555555555555",
+					ESPDevice:    "/dev/nvme0n1p4",
+					BootDevice:   "/dev/nvme0n1p5",
+					RootDevice:   "/dev/mapper/root",
+					ESPIsolated:  false,
+					BootIsolated: true,
+					RootIsolated: true,
+				}, nil
+			},
+			relabelFAT: func(context.Context, string, string, string) error { return nil },
+			runCmd: func(ctx context.Context, name string, args ...string) ([]byte, error) {
+				if name == "mount" && len(args) >= 2 && args[1] == "/boot/efi" {
+					return []byte("mount busy"), errors.New("exit status 32")
+				}
+				return nil, nil
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "remount /boot/efi") {
+			t.Fatalf("expected remount /boot/efi error, got %v", err)
+		}
+		b, _ := os.ReadFile(fstabPath)
+		if !strings.Contains(string(b), slotADefaultESPUUID) || strings.Contains(string(b), OmarchyStockESPUUID) {
+			t.Fatalf("ESP remount failure stranded /etc/fstab on stock UUID:\n%s", string(b))
+		}
+		if _, serr := os.Stat(filepath.Join(root, strings.TrimPrefix(slotAPendingRebuildPath, "/"))); serr != nil {
+			t.Fatalf("expected pending rebuild marker after ESP relabel: %v", serr)
+		}
+	})
+
+	t.Run("boot remount failure still commits new boot UUID to fstab", func(t *testing.T) {
+		root := t.TempDir()
+		fstabPath := filepath.Join(root, "etc/fstab")
+		if err := os.MkdirAll(filepath.Dir(fstabPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		origFstab := "UUID=" + slotADefaultESPUUID + " /boot/efi vfat defaults 0 2\n" +
+			"UUID=" + OmarchyStockBootUUID + " /boot ext4 defaults 0 2\n"
+		if err := os.WriteFile(fstabPath, []byte(origFstab), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		_, err := PrepSlotA(context.Background(), ABPrepOptions{
+			RootDir: root,
+			Apply:   true,
+			IsRoot:  func() bool { return true },
+			Inspect: func(context.Context) (*ABPrepStatus, error) {
+				return &ABPrepStatus{
+					ESPUUID:      slotADefaultESPUUID,
+					BootUUID:     OmarchyStockBootUUID,
+					RootUUID:     "11111111-2222-3333-4444-555555555555",
+					ESPDevice:    "/dev/nvme0n1p4",
+					BootDevice:   "/dev/nvme0n1p5",
+					RootDevice:   "/dev/mapper/root",
+					ESPIsolated:  true,
+					BootIsolated: false,
+					RootIsolated: true,
+				}, nil
+			},
+			runE2fsck: func(context.Context, string) error { return nil },
+			runCmd: func(ctx context.Context, name string, args ...string) ([]byte, error) {
+				if name == "mount" && len(args) >= 2 && args[1] == "/boot/efi" {
+					return []byte("mount busy"), errors.New("exit status 32")
+				}
+				return nil, nil
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "remount /boot/efi") {
+			t.Fatalf("expected remount /boot/efi error, got %v", err)
+		}
+		b, _ := os.ReadFile(fstabPath)
+		if !strings.Contains(string(b), slotADefaultBootUUID) || strings.Contains(string(b), OmarchyStockBootUUID) {
+			t.Fatalf("/boot remount failure stranded /etc/fstab on stock UUID:\n%s", string(b))
+		}
+		if _, serr := os.Stat(filepath.Join(root, strings.TrimPrefix(slotAPendingRebuildPath, "/"))); serr != nil {
+			t.Fatalf("expected pending rebuild marker after /boot relabel: %v", serr)
+		}
+	})
+}
+
+func TestImageCacheCleansNestedPartPartFilesOnFailedFetchAndPrune(t *testing.T) {
+	dir := t.TempDir()
+	cache := &ImageCache{Dir: dir, MaxZips: 2}
+	sha := strings.Repeat("b", 64)
+
+	// Simulate Agent.fetch writing dst+".part" (i.e. <sha>.zip.part.part) and failing.
+	_, err := cache.ensureCachedArtifact(context.Background(), sha, func(ctx context.Context, gotSHA, dst string) error {
+		if werr := os.WriteFile(dst+".part", []byte("partial-gigabytes"), 0o644); werr != nil {
+			return werr
+		}
+		return errors.New("network reset")
+	})
+	if err == nil {
+		t.Fatal("expected fetch error")
+	}
+	nestedPart := filepath.Join(dir, sha+".zip.part.part")
+	if _, serr := os.Stat(nestedPart); !os.IsNotExist(serr) {
+		t.Fatalf("failed fetch left nested partial file behind: %s", nestedPart)
+	}
+
+	// Also verify prune removes stale .part/.part.part leftovers from abandoned downloads.
+	stalePart := filepath.Join(dir, strings.Repeat("c", 64)+".zip.part")
+	if err := os.WriteFile(stalePart, []byte("abandoned"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	keepZip := filepath.Join(dir, strings.Repeat("d", 64)+".zip")
+	if err := os.WriteFile(keepZip, []byte("good-zip"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cache.prune(keepZip)
+	if _, serr := os.Stat(stalePart); !os.IsNotExist(serr) {
+		t.Fatalf("prune did not remove stale partial file %s", stalePart)
+	}
+}
+
+func TestAgentImageFlashDoesNotRaceCheckinKind(t *testing.T) {
+	sim := NewSim(t.TempDir())
+	a := New(&Config{}, sim, nil)
+	cmd := api.Command{
+		ID:    "c-race",
+		JobID: "j-race",
+		Kind:  api.CmdImageFlash,
+		Args:  json.RawMessage(`{"run_id":"ab-race","source":{"channel":"edge"}}`),
+	}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			a.mu.Lock()
+			if i%2 == 0 {
+				a.kind = api.KindVolunteer
+			} else {
+				a.kind = api.KindLabOwned
+			}
+			a.mu.Unlock()
+		}
+	}()
+	for i := 0; i < 200; i++ {
+		_, _, _ = a.imageFlash(context.Background(), cmd, nil)
+	}
+	close(stop)
+	<-done
+}

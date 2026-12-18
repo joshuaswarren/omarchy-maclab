@@ -469,24 +469,30 @@ func (c *ImageCache) ensureCachedArtifact(ctx context.Context, sha string, fetch
 		return dst, nil
 	}
 	tmp := dst + ".part"
-	os.Remove(tmp)
+	cleanupParts := func() {
+		_ = os.Remove(tmp)
+		// Agent.fetch writes its in-progress download to dst+".part" (i.e. <sha>.zip.part.part).
+		_ = os.Remove(tmp + ".part")
+	}
+	cleanupParts()
 	if err := fetch(ctx, sha, tmp); err != nil {
-		os.Remove(tmp)
+		cleanupParts()
 		return "", fmt.Errorf("fetch artifact %s from labd: %w", sha, err)
 	}
 	got, err := fileSHA256(tmp)
 	if err != nil {
-		os.Remove(tmp)
+		cleanupParts()
 		return "", err
 	}
 	if got != sha {
-		os.Remove(tmp)
+		cleanupParts()
 		return "", fmt.Errorf("artifact sha256 %s, want %s", got, sha)
 	}
 	if err := os.Rename(tmp, dst); err != nil {
-		os.Remove(tmp)
+		cleanupParts()
 		return "", err
 	}
+	_ = os.Remove(tmp + ".part")
 	c.prune(dst)
 	return dst, nil
 }
@@ -617,10 +623,19 @@ func (c *ImageCache) prune(keep string) {
 	}
 	var zips []item
 	for _, e := range ents {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".zip") {
+		if e.IsDir() {
 			continue
 		}
 		p := filepath.Join(c.dir(), e.Name())
+		// Remove stale partial downloads (.part / .part.part) left behind by
+		// canceled or failed downloads once a completed image is committed.
+		if strings.HasSuffix(e.Name(), ".part") {
+			_ = os.Remove(p)
+			continue
+		}
+		if !strings.HasSuffix(e.Name(), ".zip") {
+			continue
+		}
 		info, err := e.Info()
 		if err != nil {
 			continue
