@@ -67,6 +67,9 @@ func (a *Agent) imageFlash(ctx context.Context, c api.Command, fetch Fetcher) (a
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	return res, a.imageFlashAfterAck(im, res.SlotBIndex), nil
 }
 

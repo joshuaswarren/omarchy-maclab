@@ -394,23 +394,72 @@ func TestImageJobFailureModes(t *testing.T) {
 		if done.Outcome != api.OutcomeInfra {
 			t.Fatalf("outcome = %s (%s), want infra_error on flash timeout", done.Outcome, done.Summary)
 		}
-		// Now let FlashImage finish: agent reports the late result, labd answers
-		// Forgotten, so afterAck.dropped must cancel the one-shot and NOT reboot.
+		// Now let FlashImage finish after labd timed out and delivered Cancel:
+		// imageFlash checks ctx.Err() before arming, so Slot B is never armed
+		// and the Mac never reboots.
 		close(gate)
+		l.waitDevice(func(d api.Device) bool {
+			v := l.s.dev(l.name)
+			v.mu.Lock()
+			defer v.mu.Unlock()
+			return !v.flashAway
+		})
+		arms, cancels := l.sim.ImageArmStats()
+		if arms != 0 || cancels != 0 {
+			t.Fatalf("expected canceled flash to skip arming altogether: arms=%d cancels=%d", arms, cancels)
+		}
+		if afterBoot, _, _ := l.sim.Identity(); afterBoot != beforeBoot {
+			t.Fatalf("Mac rebooted after canceled/timed-out flash: %s -> %s", beforeBoot, afterBoot)
+		}
+
+		// Second sub-case: labd forgets the command before CheckinResponse.Cancel
+		// reaches the agent, so FlashImage finishes with ctx.Err()==nil and
+		// afterAck.check arms Slot B; when labd replies Forgotten, afterAck.dropped
+		// must cancel the one-shot and NOT reboot.
+		gate2 := make(chan struct{})
+		started2 := make(chan struct{})
+		l.sim.SetImageBehavior(&agent.SimImageBehavior{
+			FlashGate:    gate2,
+			FlashStarted: started2,
+		})
+		imageFlashTimeout = time.Minute
+		j2, code, err := l.s.submit(imageTestMaintainer, api.JobSpec{
+			Device: l.name,
+			Holder: "tester",
+			Image:  &api.ImageJobSpec{Source: api.ImageSource{Channel: "edge"}},
+		}, "")
+		if err != nil {
+			t.Fatalf("submit j2 (%d): %v", code, err)
+		}
+		<-started2
+		// Forget the inflight command directly (simulating a race where labd
+		// gave up before the next check-in could deliver Cancel), then release gate2.
+		v := l.s.dev(l.name)
+		v.mu.Lock()
+		for id, c := range v.sent {
+			if c.Kind == api.CmdImageFlash {
+				v.forgetLocked(id)
+				break
+			}
+		}
+		v.mu.Unlock()
+		close(gate2)
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
-			if _, cancels := l.sim.ImageArmStats(); cancels >= 1 {
+			if _, c := l.sim.ImageArmStats(); c >= 1 {
 				break
 			}
 			time.Sleep(25 * time.Millisecond)
 		}
-		arms, cancels := l.sim.ImageArmStats()
+		arms, cancels = l.sim.ImageArmStats()
 		if arms != 1 || cancels != 1 {
-			t.Fatalf("expected dropped afterAck to cancel one-shot: arms=%d cancels=%d", arms, cancels)
+			t.Fatalf("expected dropped afterAck to cancel one-shot on Forgotten reply: arms=%d cancels=%d", arms, cancels)
 		}
 		if afterBoot, _, _ := l.sim.Identity(); afterBoot != beforeBoot {
 			t.Fatalf("Mac rebooted after forgotten flash: %s -> %s", beforeBoot, afterBoot)
 		}
+		l.s.cancelJob(j2.ID, "cleanup")
+		_ = l.wait(j2.ID, 15*time.Second)
 	})
 
 	t.Run("cancel while in Slot B waits for Slot A return before releasing Mac", func(t *testing.T) {
@@ -1055,6 +1104,148 @@ func TestImageJobFailureModes(t *testing.T) {
 		}
 		if done2.Outcome != api.OutcomeInfra || !strings.Contains(done2.Summary, "Sighting") {
 			t.Fatalf("j2 outcome = %s (%s), want infra_error refusing flash without Sighting", done2.Outcome, done2.Summary)
+		}
+	})
+
+	t.Run("callWhile ctx cancel after accepted flash result still returns result", func(t *testing.T) {
+		l := newLabWith(t, labConfig{oob: true})
+		l.baseline()
+
+		v := l.s.dev(l.name)
+		if v == nil {
+			t.Fatalf("device %s not found", l.name)
+		}
+
+		// Block the simulated agent inside FlashImage so CmdImageFlash is
+		// guaranteed to be in v.inflight while callWhile is parked in select.
+		gate := make(chan struct{})
+		started := make(chan struct{})
+		defer close(gate)
+		l.sim.SetImageBehavior(&agent.SimImageBehavior{
+			FlashGate:       gate,
+			FlashStarted:    started,
+			IgnoreCtxCancel: true,
+		})
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var got api.ImageFlashResult
+		errCh := make(chan error, 1)
+		go func() {
+			errCh <- v.call(ctx, api.CmdImageFlash, "j-race-done", api.ImageFlashArgs{
+				RunID:  "ab-race-done",
+				Source: api.ImageSource{Channel: "edge"},
+			}, time.Minute, &got)
+		}()
+
+		<-started
+		// Simulate report() accepting the OK flash result (telling the agent
+		// "wanted" so its afterAck reboots into Slot B) at the exact instant
+		// ctx is canceled, before v.bump() wakes <-ch.
+		var cmdID string
+		v.mu.Lock()
+		for id, c := range v.sent {
+			if c.Kind == api.CmdImageFlash {
+				cmdID = id
+				break
+			}
+		}
+		if cmdID != "" {
+			payload, _ := json.Marshal(api.ImageFlashResult{
+				RunID:      "ab-race-done",
+				SlotBIndex: "3",
+			})
+			delete(v.inflight, cmdID)
+			delete(v.sent, cmdID)
+			v.results[cmdID] = api.CommandResult{
+				ID:     cmdID,
+				OK:     true,
+				Output: payload,
+			}
+			// Cancel ctx without calling v.bump() so select enters <-ctx.Done().
+			cancel()
+		}
+		v.mu.Unlock()
+		if cmdID == "" {
+			cancel()
+			t.Fatal("CmdImageFlash not found in v.sent")
+		}
+
+		err := <-errCh
+		if err != nil {
+			t.Fatalf("callWhile dropped accepted flash result on simultaneous cancel: got err=%v, want nil with SlotBIndex=3", err)
+		}
+		if got.RunID != "ab-race-done" || got.SlotBIndex != "3" {
+			t.Fatalf("got result %+v, want RunID=ab-race-done SlotBIndex=3", got)
+		}
+	})
+
+	t.Run("flash timeout fences Mac until timed-out flash goroutine exits and blocks agent-update", func(t *testing.T) {
+		origTimeout := imageFlashTimeout
+		imageFlashTimeout = 250 * time.Millisecond
+		t.Cleanup(func() { imageFlashTimeout = origTimeout })
+
+		l := newLabWith(t, labConfig{oob: true})
+		l.baseline()
+		takeTestLease(t, l, imageTestMaintainer, "tester")
+
+		gate1 := make(chan struct{})
+		started1 := make(chan struct{})
+		l.sim.SetImageBehavior(&agent.SimImageBehavior{
+			FlashGate:       gate1,
+			FlashStarted:    started1,
+			IgnoreCtxCancel: true,
+		})
+		j1, code, err := l.s.submit(imageTestMaintainer, api.JobSpec{
+			Device: l.name,
+			Holder: "tester",
+			Image:  &api.ImageJobSpec{Source: api.ImageSource{Channel: "edge"}},
+		}, "")
+		if err != nil {
+			t.Fatalf("submit j1 (%d): %v", code, err)
+		}
+		<-started1
+		done1 := l.wait(j1.ID, 15*time.Second)
+		if done1.Outcome != api.OutcomeInfra || !strings.Contains(done1.Summary, "no result after") {
+			t.Fatalf("j1 outcome = %s (%s), want infra_error flash timeout", done1.Outcome, done1.Summary)
+		}
+
+		// While gate1 is still held (timed-out flash still running on agent),
+		// v.flashAway must block BOTH a second queued job AND lab agent-update.
+		v := l.s.dev(l.name)
+		v.mu.Lock()
+		v.d.Lease = nil // clear lease so agent-update checks the flashAway fence specifically
+		whyUpdate := v.notUpdatableLocked(true)
+		v.mu.Unlock()
+		if !strings.Contains(whyUpdate, "previous A/B image flash is still finishing") {
+			t.Fatalf("notUpdatableLocked while flashAway = %q, want A/B flash fence message", whyUpdate)
+		}
+
+		// Re-take lease and queue j2: it must stay fenced while gate1 is held.
+		takeTestLease(t, l, imageTestMaintainer, "tester")
+		started2 := make(chan struct{})
+		l.sim.SetImageBehavior(&agent.SimImageBehavior{
+			FlashStarted: started2,
+		})
+		j2, code, err := l.s.submit(imageTestMaintainer, api.JobSpec{
+			Device: l.name,
+			Holder: "tester",
+			Image:  &api.ImageJobSpec{Source: api.ImageSource{Channel: "edge"}},
+		}, "")
+		if err != nil {
+			t.Fatalf("submit j2 (%d): %v", code, err)
+		}
+		select {
+		case <-started2:
+			t.Fatal("j2 started flashing while timed-out j1 flash was still running on agent")
+		case <-time.After(350 * time.Millisecond):
+		}
+
+		// Release gate1: fence clears on next check-in and j2 runs to pass.
+		close(gate1)
+		done2 := l.wait(j2.ID, 15*time.Second)
+		if done2.Outcome != api.OutcomePass {
+			t.Fatalf("j2 outcome = %s (%s), want pass after timeout fence clears", done2.Outcome, done2.Summary)
 		}
 	})
 }

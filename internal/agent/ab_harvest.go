@@ -45,11 +45,11 @@ type ABHarvester struct {
 	MaxEntries      int
 
 	// Injectable hooks for unit tests.
-	PartDev       func(partUUID string) string
-	CheckMounted  func(partUUID string) (bool, string, error)
-	Mount         func(ctx context.Context, opts, dev, target string) error
-	Unmount       func(ctx context.Context, target string) error
-	ReadJournal   func(ctx context.Context, journalDir string) ([]byte, error)
+	PartDev      func(partUUID string) string
+	CheckMounted func(partUUID string) (bool, string, error)
+	Mount        func(ctx context.Context, opts, dev, target string) error
+	Unmount      func(ctx context.Context, target string) error
+	ReadJournal  func(ctx context.Context, journalDir string) ([]byte, error)
 }
 
 func (h *ABHarvester) configPath() string {
@@ -81,11 +81,27 @@ func (h *ABHarvester) checkMounted(partUUID string) (bool, string, error) {
 }
 
 func (h *ABHarvester) mount(ctx context.Context, opts, dev, target string) error {
-	if h.Mount != nil {
-		return h.Mount(ctx, opts, dev, target)
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	if out, err := exec.CommandContext(ctx, "mount", "-o", opts, dev, target).CombinedOutput(); err != nil {
-		return fmt.Errorf("mount -o %s %s %s: %v: %s", opts, dev, target, err, strings.TrimSpace(string(out)))
+	// Run mount with an uncanceled context so a cancel arriving after mount(2)
+	// succeeds cannot leave Slot B @log mounted; unmount on any error or cancel.
+	mctx := context.WithoutCancel(ctx)
+	var err error
+	if h.Mount != nil {
+		err = h.Mount(mctx, opts, dev, target)
+	} else {
+		if out, cerr := exec.CommandContext(mctx, "mount", "-o", opts, dev, target).CombinedOutput(); cerr != nil {
+			err = fmt.Errorf("mount -o %s %s %s: %v: %s", opts, dev, target, cerr, strings.TrimSpace(string(out)))
+		}
+	}
+	if err != nil {
+		_ = h.unmount(context.Background(), target)
+		return err
+	}
+	if cerr := ctx.Err(); cerr != nil {
+		_ = h.unmount(context.Background(), target)
+		return cerr
 	}
 	return nil
 }

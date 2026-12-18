@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -30,11 +31,12 @@ type ABPrepOptions struct {
 	Log       func(string, ...any)
 
 	// Injectable hooks for unit tests (nil uses real Linux implementations).
-	Inspect     func(ctx context.Context) (*ABPrepStatus, error)
-	RelabelESP  func(ctx context.Context, dev string) error
-	RelabelBoot func(ctx context.Context, dev string) error
-	RunLimine   func(ctx context.Context) error
-	IsRoot      func() bool
+	Inspect      func(ctx context.Context) (*ABPrepStatus, error)
+	RelabelESP   func(ctx context.Context, dev string) error
+	RelabelBoot  func(ctx context.Context, dev string) error
+	RunLimine    func(ctx context.Context) error
+	IsRoot       func() bool
+	CheckMounted func(mountpoint string) (bool, error)
 
 	// Unexported hooks for unit testing the default mount/relabel command sequences.
 	runCmd     func(ctx context.Context, name string, args ...string) ([]byte, error)
@@ -257,17 +259,35 @@ func PrepSlotA(ctx context.Context, o ABPrepOptions) (*ABPrepStatus, error) {
 	}
 	runCmd := o.runCmd
 	if runCmd == nil {
-		runCmd = func(ctx context.Context, name string, args ...string) ([]byte, error) {
-			return exec.CommandContext(ctx, name, args...).CombinedOutput()
+		if rootDir != "/" {
+			runCmd = func(_ context.Context, name string, args ...string) ([]byte, error) {
+				return nil, fmt.Errorf("refusing to invoke real host %s %v with non-root RootDir %q", name, args, rootDir)
+			}
+		} else {
+			runCmd = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+				return exec.CommandContext(ctx, name, args...).CombinedOutput()
+			}
 		}
 	}
 	relabelFATFn := o.relabelFAT
 	if relabelFATFn == nil {
-		relabelFATFn = relabelFAT
+		if rootDir != "/" {
+			relabelFATFn = func(_ context.Context, dev, _, _ string) error {
+				return fmt.Errorf("refusing to invoke real host relabelFAT on %s with non-root RootDir %q", dev, rootDir)
+			}
+		} else {
+			relabelFATFn = relabelFAT
+		}
 	}
 	runE2fsckFn := o.runE2fsck
 	if runE2fsckFn == nil {
-		runE2fsckFn = runE2fsck
+		if rootDir != "/" {
+			runE2fsckFn = func(_ context.Context, dev string) error {
+				return fmt.Errorf("refusing to invoke real host e2fsck on %s with non-root RootDir %q", dev, rootDir)
+			}
+		} else {
+			runE2fsckFn = runE2fsck
+		}
 	}
 
 	st, err := inspect(ctx)
@@ -364,20 +384,22 @@ func PrepSlotA(ctx context.Context, o ABPrepOptions) (*ABPrepStatus, error) {
 		return st, fmt.Errorf("read %s: %w", fstabPath, err)
 	}
 
-	// 2. Re-UUID /boot/efi if it still has stock 4F4D-5801, committing /etc/fstab
-	//    and pending-rebuild immediately after relabel (before remount) so a
-	//    remount or later /boot failure can never strand Slot A's fstab.
+	// 2. Re-UUID /boot/efi if it still has stock 4F4D-5801. Record the pending
+	//    rebuild marker BEFORE relabeling, commit /etc/fstab immediately after
+	//    relabel succeeds, and remount with an uncanceled context so Ctrl-C or
+	//    an SSH drop never leaves /boot/efi unmounted. Report both relabel and
+	//    remount errors if both fail.
 	if !st.ESPIsolated && st.ESPDevice != "" {
 		say("re-UUIDing Slot A ESP %s -> %s (%s)", st.ESPDevice, slotADefaultESPUUID, slotADefaultESPLabel)
+		if err := markRebuildPending(); err != nil {
+			return st, fmt.Errorf("record pending rebuild state: %w", err)
+		}
 		if o.RelabelESP != nil {
 			if err := o.RelabelESP(ctx, st.ESPDevice); err != nil {
 				return st, err
 			}
 			if err := updateFstab(OmarchyStockESPUUID, slotADefaultESPUUID); err != nil {
 				return st, err
-			}
-			if err := markRebuildPending(); err != nil {
-				return st, fmt.Errorf("record pending rebuild state: %w", err)
 			}
 		} else {
 			if out, err := runCmd(ctx, "umount", "/boot/efi"); err != nil {
@@ -388,41 +410,33 @@ func PrepSlotA(ctx context.Context, o ABPrepOptions) (*ABPrepStatus, error) {
 			if relabelErr == nil {
 				if err := updateFstab(OmarchyStockESPUUID, slotADefaultESPUUID); err != nil {
 					commitErr = err
-				} else if err := markRebuildPending(); err != nil {
-					commitErr = fmt.Errorf("record pending rebuild state: %w", err)
 				}
 			}
 			var remountErr error
-			if mout, merr := runCmd(ctx, "mount", st.ESPDevice, "/boot/efi"); merr != nil {
+			if mout, merr := runCmd(context.WithoutCancel(ctx), "mount", st.ESPDevice, "/boot/efi"); merr != nil {
 				remountErr = fmt.Errorf("remount /boot/efi after relabel (%v): %v: %s", relabelErr, merr, strings.TrimSpace(string(mout)))
 			}
-			if relabelErr != nil {
-				return st, relabelErr
-			}
-			if commitErr != nil {
-				return st, commitErr
-			}
-			if remountErr != nil {
-				return st, remountErr
+			if joined := errors.Join(relabelErr, commitErr, remountErr); joined != nil {
+				return st, joined
 			}
 		}
 	}
 
-	// 3. Re-UUID /boot if it still has stock Omarchy Boot UUID. Run e2fsck -f -p
-	//    before tune2fs -U (required for metadata_csum ext4) and commit /etc/fstab
-	//    and pending-rebuild immediately after tune2fs (before remounts) so a
-	//    remount failure never strands Slot A's fstab on the old UUID.
+	// 3. Re-UUID /boot if it still has stock Omarchy Boot UUID. Record the
+	//    pending rebuild marker BEFORE relabeling, run e2fsck -f -p before
+	//    tune2fs -U, commit /etc/fstab immediately on success, and remount
+	//    with an uncanceled context so Ctrl-C never leaves /boot unmounted.
 	if !st.BootIsolated && st.BootDevice != "" {
 		say("re-UUIDing Slot A /boot %s -> %s (%s)", st.BootDevice, slotADefaultBootUUID, slotADefaultBootLabel)
+		if err := markRebuildPending(); err != nil {
+			return st, fmt.Errorf("record pending rebuild state: %w", err)
+		}
 		if o.RelabelBoot != nil {
 			if err := o.RelabelBoot(ctx, st.BootDevice); err != nil {
 				return st, err
 			}
 			if err := updateFstab(OmarchyStockBootUUID, slotADefaultBootUUID); err != nil {
 				return st, err
-			}
-			if err := markRebuildPending(); err != nil {
-				return st, fmt.Errorf("record pending rebuild state: %w", err)
 			}
 		} else {
 			unmountedESP := false
@@ -432,10 +446,13 @@ func PrepSlotA(ctx context.Context, o ABPrepOptions) (*ABPrepStatus, error) {
 				}
 			}
 			if out, err := runCmd(ctx, "umount", "/boot"); err != nil {
+				var remountErr error
 				if unmountedESP {
-					_, _ = runCmd(ctx, "mount", st.ESPDevice, "/boot/efi")
+					if mout, merr := runCmd(context.WithoutCancel(ctx), "mount", st.ESPDevice, "/boot/efi"); merr != nil {
+						remountErr = fmt.Errorf("remount /boot/efi after umount /boot failure: %v: %s", merr, strings.TrimSpace(string(mout)))
+					}
 				}
-				return st, fmt.Errorf("umount /boot: %v: %s", err, strings.TrimSpace(string(out)))
+				return st, errors.Join(fmt.Errorf("umount /boot: %v: %s", err, strings.TrimSpace(string(out))), remountErr)
 			}
 			fsckErr := runE2fsckFn(ctx, st.BootDevice)
 			var tuneErr error
@@ -448,38 +465,49 @@ func PrepSlotA(ctx context.Context, o ABPrepOptions) (*ABPrepStatus, error) {
 			if fsckErr == nil && tuneErr == nil {
 				if err := updateFstab(OmarchyStockBootUUID, slotADefaultBootUUID); err != nil {
 					commitErr = err
-				} else if err := markRebuildPending(); err != nil {
-					commitErr = fmt.Errorf("record pending rebuild state: %w", err)
 				}
 			}
 			var remountErr error
-			if mout, merr := runCmd(ctx, "mount", st.BootDevice, "/boot"); merr != nil {
+			remountCtx := context.WithoutCancel(ctx)
+			if mout, merr := runCmd(remountCtx, "mount", st.BootDevice, "/boot"); merr != nil {
 				remountErr = fmt.Errorf("remount /boot after tune2fs (%v / %v): %v: %s", fsckErr, tuneErr, merr, strings.TrimSpace(string(mout)))
 			} else if unmountedESP {
-				if mout, merr := runCmd(ctx, "mount", st.ESPDevice, "/boot/efi"); merr != nil {
+				if mout, merr := runCmd(remountCtx, "mount", st.ESPDevice, "/boot/efi"); merr != nil {
 					remountErr = fmt.Errorf("remount /boot/efi after /boot relabel: %v: %s", merr, strings.TrimSpace(string(mout)))
 				}
 			}
-			if fsckErr != nil {
-				return st, fsckErr
-			}
-			if tuneErr != nil {
-				return st, tuneErr
-			}
-			if commitErr != nil {
-				return st, commitErr
-			}
-			if remountErr != nil {
-				return st, remountErr
+			if joined := errors.Join(fsckErr, tuneErr, commitErr, remountErr); joined != nil {
+				return st, joined
 			}
 		}
 	}
 
 	if needLimineUpdate {
+		checkMounted := o.CheckMounted
+		if checkMounted == nil {
+			if rootDir == "/" {
+				checkMounted = func(mp string) (bool, error) {
+					return isMountpointActive("/proc/self/mountinfo", mp)
+				}
+			} else {
+				checkMounted = func(string) (bool, error) { return true, nil }
+			}
+		}
+		for _, mp := range []string{"/boot", "/boot/efi"} {
+			mounted, merr := checkMounted(mp)
+			if merr != nil {
+				return st, fmt.Errorf("check %s mount state before limine-update: %w", mp, merr)
+			}
+			if !mounted {
+				return st, fmt.Errorf("refusing to run limine-update: %s is not mounted (keeping pending rebuild marker; remount %s and re-run ab-prep --apply)", mp, mp)
+			}
+		}
 		if o.RunLimine != nil {
 			if err := o.RunLimine(ctx); err != nil {
 				return st, err
 			}
+		} else if rootDir != "/" {
+			return st, fmt.Errorf("refusing to invoke real host limine-update with non-root RootDir %q", rootDir)
 		} else if _, err := exec.LookPath("limine-update"); err == nil {
 			say("rebuilding Slot A UKI with limine-update...")
 			if out, err := exec.CommandContext(ctx, "limine-update").CombinedOutput(); err != nil {
@@ -524,4 +552,28 @@ func relabelFAT(ctx context.Context, dev, fatIDHex, label string) error {
 		return nil
 	}
 	return fmt.Errorf("neither mlabel (mtools) nor fatlabel (dosfstools) is installed to re-UUID %s", dev)
+}
+
+func isMountpointActive(mountinfoPath, target string) (bool, error) {
+	b, err := os.ReadFile(mountinfoPath)
+	if err != nil {
+		return false, err
+	}
+	return isMountpointInMountinfo(string(b), target), nil
+}
+
+// isMountpointInMountinfo reports whether target appears as field 5 (mount
+// point) in Linux /proc/self/mountinfo content.
+func isMountpointInMountinfo(content, target string) bool {
+	want := filepath.Clean(target)
+	for _, line := range strings.Split(content, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 5 {
+			continue
+		}
+		if filepath.Clean(fields[4]) == want {
+			return true
+		}
+	}
+	return false
 }

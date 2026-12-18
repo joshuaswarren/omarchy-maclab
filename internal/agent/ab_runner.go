@@ -31,6 +31,7 @@ type abDeadlineDeps struct {
 	pingInit     func(context.Context) error
 	logDir       string
 	watchdogMark string
+	deadline     time.Duration // optional test override; 0 uses spec.RunDeadlineSec
 	forceReboot  func()
 }
 
@@ -57,7 +58,10 @@ func runABDeadline(ctx context.Context, specPath string, deps abDeadlineDeps) er
 	if err != nil {
 		spec = &ABRunSpec{RunDeadlineSec: defaultABRunDeadlineSec}
 	}
-	deadline := time.Duration(spec.RunDeadlineSec) * time.Second
+	deadline := deps.deadline
+	if deadline <= 0 {
+		deadline = time.Duration(spec.RunDeadlineSec) * time.Second
+	}
 	if deadline <= 0 {
 		deadline = defaultABRunDeadlineSec * time.Second
 	}

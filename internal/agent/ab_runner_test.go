@@ -234,3 +234,35 @@ func TestRunABTestsEnforcesRequireWatchdog(t *testing.T) {
 		t.Fatalf("watchdog marker %s was not removed after RunABDeadline exited", markPath)
 	})
 }
+
+func TestRunABDeadlineForcesRebootAndWritesDeadlineTxt(t *testing.T) {
+	root := t.TempDir()
+	specPath := filepath.Join(root, "run.json")
+	specBytes, _ := json.Marshal(ABRunSpec{RunID: "ab-deadline-hit", RunDeadlineSec: 1})
+	if err := os.WriteFile(specPath, specBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	logDir := filepath.Join(root, "log")
+	rebooted := false
+	err := runABDeadline(context.Background(), specPath, abDeadlineDeps{
+		openWatchdog: func() (io.Writer, error) { return nil, errors.New("no watchdog") },
+		pingInit:     func(context.Context) error { return nil },
+		logDir:       logDir,
+		watchdogMark: filepath.Join(root, "watchdog-ready"),
+		deadline:     25 * time.Millisecond,
+		forceReboot:  func() { rebooted = true },
+	})
+	if err != nil {
+		t.Fatalf("runABDeadline: %v", err)
+	}
+	if !rebooted {
+		t.Fatal("forceReboot was not called when deadline expired")
+	}
+	b, err := os.ReadFile(filepath.Join(logDir, "deadline.txt"))
+	if err != nil {
+		t.Fatalf("read deadline.txt: %v", err)
+	}
+	if !strings.Contains(string(b), "ab-deadline-hit") {
+		t.Fatalf("deadline.txt = %q, want RunID ab-deadline-hit", string(b))
+	}
+}

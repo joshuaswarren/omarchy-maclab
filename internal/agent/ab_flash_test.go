@@ -245,6 +245,7 @@ func (e *fakeABEnv) flasher() *ABFlasher {
 }
 
 func TestABFlasherEndToEnd(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
 	env := newFakeABEnv(t, "26.6.2")
 	res, err := env.flasher().Flash(context.Background(), "job-42", api.ImageFlashArgs{
 		RunID: "ab-run-1",
@@ -350,6 +351,7 @@ func TestABFlasherEndToEnd(t *testing.T) {
 }
 
 func TestABFlasherSafetyRefusalsLeaveDiskUntouched(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
 	t.Run("mounted Slot B partition refused", func(t *testing.T) {
 		env := newFakeABEnv(t, "26.6.2")
 		env.mounted[env.cfg.RootPartUUID] = "/mnt/oops"
@@ -929,6 +931,36 @@ func TestABFlasherSafetyRefusalsLeaveDiskUntouched(t *testing.T) {
 					t.Fatalf("overlay wrote %d bytes into non-regular target %s", n, tc.rel)
 				}
 			})
+		}
+	})
+
+	t.Run("mount uses uncanceled context and unmounts on cancel or error so Slot B is never left mounted", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		var mountCtxErr error
+		unmounted := ""
+		fl := &ABFlasher{
+			Mount: func(mctx context.Context, opts, dev, target string) error {
+				cancel()
+				mountCtxErr = mctx.Err()
+				return errors.New("simulated post-mount error")
+			},
+			Unmount: func(uctx context.Context, target string) error {
+				if uctx.Err() != nil {
+					t.Errorf("unmount received canceled context: %v", uctx.Err())
+				}
+				unmounted = target
+				return nil
+			},
+		}
+		target := filepath.Join(t.TempDir(), "mnt")
+		if err := fl.mount(ctx, "subvol=@,nodev,nosuid", "/dev/fake", target); err == nil {
+			t.Fatal("expected mount error")
+		}
+		if mountCtxErr != nil {
+			t.Fatalf("Mount received cancelable context (Err=%v); expected uncanceled context", mountCtxErr)
+		}
+		if unmounted != target {
+			t.Fatalf("Unmount not called after mount error (unmounted=%q, want %q)", unmounted, target)
 		}
 	})
 

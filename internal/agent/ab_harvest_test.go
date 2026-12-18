@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 )
 
 func TestABHarvesterScenarios(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
 	setupHarvester := func(t *testing.T, logRoot string, journal string, mounted bool) *ABHarvester {
 		t.Helper()
 		dir := t.TempDir()
@@ -335,6 +337,36 @@ func TestABHarvesterScenarios(t *testing.T) {
 		}
 		if got.ReachedSlotB || !strings.Contains(got.Error, "exceeds") {
 			t.Fatalf("expected oversized result.json refusal with ReachedSlotB=false, got %+v", got)
+		}
+	})
+
+	t.Run("harvest mount uses uncanceled context and unmounts on cancel or error", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		var mountCtxErr error
+		unmounted := ""
+		h := &ABHarvester{
+			Mount: func(mctx context.Context, opts, dev, target string) error {
+				cancel()
+				mountCtxErr = mctx.Err()
+				return errors.New("simulated post-mount error")
+			},
+			Unmount: func(uctx context.Context, target string) error {
+				if uctx.Err() != nil {
+					t.Errorf("unmount received canceled context: %v", uctx.Err())
+				}
+				unmounted = target
+				return nil
+			},
+		}
+		target := filepath.Join(t.TempDir(), "mnt")
+		if err := h.mount(ctx, "ro,subvol=@log", "/dev/fake", target); err == nil {
+			t.Fatal("expected mount error")
+		}
+		if mountCtxErr != nil {
+			t.Fatalf("Harvest Mount received cancelable context (Err=%v); expected uncanceled context", mountCtxErr)
+		}
+		if unmounted != target {
+			t.Fatalf("Harvest Unmount not called after mount error (unmounted=%q, want %q)", unmounted, target)
 		}
 	})
 }

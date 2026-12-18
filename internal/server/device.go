@@ -82,6 +82,8 @@ type dev struct {
 	// flashCmd/flashAway fence the Mac after a canceled, timed-out, or lost
 	// CmdImageFlash until a check-in confirms the agent's flash goroutine has
 	// exited (or the Mac rebooted), preventing concurrent Slot B writes.
+	// Note/TODO: this fence is in-memory only and does not persist across a
+	// labd restart while a Mac is mid-flash or away in Slot B.
 	flashCmd        string
 	flashAway       bool
 	flashCancelSent bool
@@ -1053,6 +1055,7 @@ func (v *dev) callWhile(ctx context.Context, boot, kind, job string, args any, t
 	)
 	tick := v.s.clock().NewTicker(time.Second)
 	defer tick.Stop()
+waitLoop:
 	for {
 		v.mu.Lock()
 		done := func() bool {
@@ -1137,6 +1140,11 @@ func (v *dev) callWhile(ctx context.Context, boot, kind, job string, args any, t
 		select {
 		case <-ctx.Done():
 			v.mu.Lock()
+			if r, ok := v.takeResultLocked(id); ok {
+				res = r
+				v.mu.Unlock()
+				break waitLoop
+			}
 			if kind == api.CmdImageFlash {
 				if _, inflight := v.inflight[id]; inflight {
 					v.flashAway, v.flashCmd, v.flashCancelSent = true, id, false

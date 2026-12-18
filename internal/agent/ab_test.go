@@ -693,10 +693,18 @@ func TestABPrepPartialApplyCommitsFstabHealsDriftAndFailsOnStockRoot(t *testing.
 	// 3. Once root is also isolated, PrepSlotA succeeds cleanly.
 	rootDone = true
 	st, err := PrepSlotA(context.Background(), ABPrepOptions{
-		RootDir: root,
-		Apply:   true,
-		IsRoot:  func() bool { return true },
-		Inspect: inspectFn,
+		RootDir:      root,
+		Apply:        true,
+		IsRoot:       func() bool { return true },
+		Inspect:      inspectFn,
+		CheckMounted: func(string) (bool, error) { return true, nil },
+		RunLimine:    func(context.Context) error { t.Fatal("unexpected RunLimine"); return nil },
+		runCmd: func(context.Context, string, ...string) ([]byte, error) {
+			t.Fatal("unexpected runCmd")
+			return nil, nil
+		},
+		relabelFAT: func(context.Context, string, string, string) error { t.Fatal("unexpected relabelFAT"); return nil },
+		runE2fsck:  func(context.Context, string) error { t.Fatal("unexpected runE2fsck"); return nil },
 	})
 	if err != nil || !st.Isolated() {
 		t.Fatalf("expected clean isolated success, got st=%+v err=%v", st, err)
@@ -799,6 +807,19 @@ func TestDiscoverSlotBStaysOnSameDisk(t *testing.T) {
 	}
 	if esp != "191f1ccf-9e6f-4d2b-bcf8-58f55f8a3d92" || boot != "4b0bb0c8-0649-47d1-927b-66ad2711115f" || root != "fa2cde06-09bb-40ee-b228-7287c6f835d7" {
 		t.Fatalf("unexpected discovered Slot B partitions: esp=%s boot=%s root=%s", esp, boot, root)
+	}
+
+	// Cross-disk contiguous layout: Slot B ESP is last on nvme0n1, followed
+	// immediately in lsblk order by valid unmounted ext4 Boot + btrfs Root on
+	// USB disk sda. The same-disk check must refuse this cross-disk pairing.
+	crossDiskParts := []lsblkDevice{
+		{Name: "nvme0n1p4", Path: "/dev/nvme0n1p4", PKName: "nvme0n1", PartUUID: "63790b5b-1c39-48a8-912b-374ae2e64363", PartType: gptTypeEFI, MountPoints: []string{"/boot/efi"}},
+		{Name: "nvme0n1p8", Path: "/dev/nvme0n1p8", PKName: "nvme0n1", PartUUID: "191f1ccf-9e6f-4d2b-bcf8-58f55f8a3d92", PartType: gptTypeEFI, FSType: "vfat", Size: 512 << 20},
+		{Name: "sda1", Path: "/dev/sda1", PKName: "sda", PartUUID: "4b0bb0c8-0649-47d1-927b-66ad2711115f", PartType: gptTypeLinux, FSType: "ext4", Label: "OMARCHY_BOOT", Size: 2 << 30},
+		{Name: "sda2", Path: "/dev/sda2", PKName: "sda", PartUUID: "fa2cde06-09bb-40ee-b228-7287c6f835d7", PartType: gptTypeLinux, FSType: "btrfs", Size: 100 << 30},
+	}
+	if _, _, _, _, err := discoverSlotBPartitions(context.Background(), crossDiskParts, "63790b5b-1c39-48a8-912b-374ae2e64363", "", "", slotAStub, readStub); err == nil || !strings.Contains(err.Error(), "same disk") {
+		t.Fatalf("expected same-disk refusal for cross-disk Boot/Root on sda, got %v", err)
 	}
 }
 
@@ -915,6 +936,8 @@ func TestABPrepCommitsFstabBeforeRemountSoRemountFailureNeverStrandsSlotA(t *tes
 				}, nil
 			},
 			relabelFAT: func(context.Context, string, string, string) error { return nil },
+			runE2fsck:  func(context.Context, string) error { t.Fatal("unexpected runE2fsck"); return nil },
+			RunLimine:  func(context.Context) error { t.Fatal("unexpected RunLimine"); return nil },
 			runCmd: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 				if name == "mount" && len(args) >= 2 && args[1] == "/boot/efi" {
 					return []byte("mount busy"), errors.New("exit status 32")
@@ -963,7 +986,9 @@ func TestABPrepCommitsFstabBeforeRemountSoRemountFailureNeverStrandsSlotA(t *tes
 					RootIsolated: true,
 				}, nil
 			},
-			runE2fsck: func(context.Context, string) error { return nil },
+			relabelFAT: func(context.Context, string, string, string) error { t.Fatal("unexpected relabelFAT"); return nil },
+			runE2fsck:  func(context.Context, string) error { return nil },
+			RunLimine:  func(context.Context) error { t.Fatal("unexpected RunLimine"); return nil },
 			runCmd: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 				if name == "mount" && len(args) >= 2 && args[1] == "/boot/efi" {
 					return []byte("mount busy"), errors.New("exit status 32")
@@ -1052,4 +1077,336 @@ func TestAgentImageFlashDoesNotRaceCheckinKind(t *testing.T) {
 	}
 	close(stop)
 	<-done
+}
+
+func TestABPrepRemountsUseUncanceledContextOnCancel(t *testing.T) {
+	t.Run("ESP remount ignores outer cancel during relabel", func(t *testing.T) {
+		root := t.TempDir()
+		fstabPath := filepath.Join(root, "etc/fstab")
+		_ = os.MkdirAll(filepath.Dir(fstabPath), 0o755)
+		_ = os.WriteFile(fstabPath, []byte("UUID="+OmarchyStockESPUUID+" /boot/efi vfat defaults 0 2\n"), 0o644)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		var mountCtxErr error
+		mountedESP := false
+		_, _ = PrepSlotA(ctx, ABPrepOptions{
+			RootDir: root,
+			Apply:   true,
+			IsRoot:  func() bool { return true },
+			Inspect: func(context.Context) (*ABPrepStatus, error) {
+				return &ABPrepStatus{
+					ESPUUID:      OmarchyStockESPUUID,
+					BootUUID:     slotADefaultBootUUID,
+					RootUUID:     "11111111-2222-3333-4444-555555555555",
+					ESPDevice:    "/dev/nvme0n1p4",
+					BootDevice:   "/dev/nvme0n1p5",
+					RootDevice:   "/dev/mapper/root",
+					ESPIsolated:  false,
+					BootIsolated: true,
+					RootIsolated: true,
+				}, nil
+			},
+			relabelFAT: func(context.Context, string, string, string) error {
+				cancel()
+				return nil
+			},
+			runCmd: func(c context.Context, name string, args ...string) ([]byte, error) {
+				if name == "mount" && len(args) >= 2 && args[1] == "/boot/efi" {
+					mountedESP = true
+					mountCtxErr = c.Err()
+				}
+				return nil, nil
+			},
+			RunLimine: func(context.Context) error { return nil },
+		})
+		if !mountedESP {
+			t.Fatal("expected /boot/efi remount to be attempted")
+		}
+		if mountCtxErr != nil {
+			t.Fatalf("ESP remount received canceled context: %v", mountCtxErr)
+		}
+	})
+
+	t.Run("boot and ESP remounts ignore outer cancel during tune2fs", func(t *testing.T) {
+		root := t.TempDir()
+		fstabPath := filepath.Join(root, "etc/fstab")
+		_ = os.MkdirAll(filepath.Dir(fstabPath), 0o755)
+		_ = os.WriteFile(fstabPath, []byte("UUID="+OmarchyStockBootUUID+" /boot ext4 defaults 0 2\n"), 0o644)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		mountErrs := map[string]error{}
+		_, _ = PrepSlotA(ctx, ABPrepOptions{
+			RootDir: root,
+			Apply:   true,
+			IsRoot:  func() bool { return true },
+			Inspect: func(context.Context) (*ABPrepStatus, error) {
+				return &ABPrepStatus{
+					ESPUUID:      slotADefaultESPUUID,
+					BootUUID:     OmarchyStockBootUUID,
+					RootUUID:     "11111111-2222-3333-4444-555555555555",
+					ESPDevice:    "/dev/nvme0n1p4",
+					BootDevice:   "/dev/nvme0n1p5",
+					RootDevice:   "/dev/mapper/root",
+					ESPIsolated:  true,
+					BootIsolated: false,
+					RootIsolated: true,
+				}, nil
+			},
+			relabelFAT: func(context.Context, string, string, string) error { t.Fatal("unexpected relabelFAT"); return nil },
+			runE2fsck:  func(context.Context, string) error { return nil },
+			runCmd: func(c context.Context, name string, args ...string) ([]byte, error) {
+				if name == "tune2fs" {
+					cancel()
+					return nil, nil
+				}
+				if name == "mount" && len(args) >= 2 {
+					mountErrs[args[1]] = c.Err()
+				}
+				return nil, nil
+			},
+			RunLimine: func(context.Context) error { return nil },
+		})
+		for _, mp := range []string{"/boot", "/boot/efi"} {
+			err, ok := mountErrs[mp]
+			if !ok {
+				t.Fatalf("expected %s remount to be attempted", mp)
+			}
+			if err != nil {
+				t.Fatalf("remount %s received canceled context: %v", mp, err)
+			}
+		}
+	})
+}
+
+func TestABPrepReportsBothRelabelAndRemountErrors(t *testing.T) {
+	t.Run("ESP relabel and remount errors are both reported", func(t *testing.T) {
+		root := t.TempDir()
+		fstabPath := filepath.Join(root, "etc/fstab")
+		_ = os.MkdirAll(filepath.Dir(fstabPath), 0o755)
+		_ = os.WriteFile(fstabPath, []byte("UUID="+OmarchyStockESPUUID+" /boot/efi vfat defaults 0 2\n"), 0o644)
+
+		_, err := PrepSlotA(context.Background(), ABPrepOptions{
+			RootDir: root,
+			Apply:   true,
+			IsRoot:  func() bool { return true },
+			Inspect: func(context.Context) (*ABPrepStatus, error) {
+				return &ABPrepStatus{
+					ESPUUID:      OmarchyStockESPUUID,
+					BootUUID:     slotADefaultBootUUID,
+					RootUUID:     "11111111-2222-3333-4444-555555555555",
+					ESPDevice:    "/dev/nvme0n1p4",
+					BootDevice:   "/dev/nvme0n1p5",
+					RootDevice:   "/dev/mapper/root",
+					ESPIsolated:  false,
+					BootIsolated: true,
+					RootIsolated: true,
+				}, nil
+			},
+			relabelFAT: func(context.Context, string, string, string) error {
+				return errors.New("mlabel failed: bad cluster")
+			},
+			runE2fsck: func(context.Context, string) error { t.Fatal("unexpected runE2fsck"); return nil },
+			RunLimine: func(context.Context) error { t.Fatal("unexpected RunLimine"); return nil },
+			runCmd: func(c context.Context, name string, args ...string) ([]byte, error) {
+				if name == "mount" {
+					return []byte("mount busy"), errors.New("exit status 32")
+				}
+				return nil, nil
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "mlabel failed") || !strings.Contains(err.Error(), "remount /boot/efi") {
+			t.Fatalf("expected both relabel and remount errors, got: %v", err)
+		}
+	})
+
+	t.Run("boot tune2fs and remount errors are both reported", func(t *testing.T) {
+		root := t.TempDir()
+		fstabPath := filepath.Join(root, "etc/fstab")
+		_ = os.MkdirAll(filepath.Dir(fstabPath), 0o755)
+		_ = os.WriteFile(fstabPath, []byte("UUID="+OmarchyStockBootUUID+" /boot ext4 defaults 0 2\n"), 0o644)
+
+		_, err := PrepSlotA(context.Background(), ABPrepOptions{
+			RootDir: root,
+			Apply:   true,
+			IsRoot:  func() bool { return true },
+			Inspect: func(context.Context) (*ABPrepStatus, error) {
+				return &ABPrepStatus{
+					ESPUUID:      slotADefaultESPUUID,
+					BootUUID:     OmarchyStockBootUUID,
+					RootUUID:     "11111111-2222-3333-4444-555555555555",
+					ESPDevice:    "/dev/nvme0n1p4",
+					BootDevice:   "/dev/nvme0n1p5",
+					RootDevice:   "/dev/mapper/root",
+					ESPIsolated:  true,
+					BootIsolated: false,
+					RootIsolated: true,
+				}, nil
+			},
+			relabelFAT: func(context.Context, string, string, string) error { t.Fatal("unexpected relabelFAT"); return nil },
+			runE2fsck:  func(context.Context, string) error { return nil },
+			RunLimine:  func(context.Context) error { t.Fatal("unexpected RunLimine"); return nil },
+			runCmd: func(c context.Context, name string, args ...string) ([]byte, error) {
+				if name == "tune2fs" {
+					return []byte("tune2fs refused"), errors.New("exit status 1")
+				}
+				if name == "mount" {
+					return []byte("mount busy"), errors.New("exit status 32")
+				}
+				return nil, nil
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "tune2fs") || !strings.Contains(err.Error(), "remount /boot") {
+			t.Fatalf("expected both tune2fs and remount errors, got: %v", err)
+		}
+	})
+}
+
+func TestABPrepRequiresBootAndESPMountedBeforeLimineUpdateAndMarksPendingBeforeRelabel(t *testing.T) {
+	t.Run("refuses limine-update and keeps pending marker when /boot is unmounted", func(t *testing.T) {
+		root := t.TempDir()
+		fstabPath := filepath.Join(root, "etc/fstab")
+		dropinPath := filepath.Join(root, strings.TrimPrefix(slotAIsolateMkinitcpioPath, "/"))
+		pendingPath := filepath.Join(root, strings.TrimPrefix(slotAPendingRebuildPath, "/"))
+		_ = os.MkdirAll(filepath.Dir(fstabPath), 0o755)
+		_ = os.MkdirAll(filepath.Dir(dropinPath), 0o755)
+		_ = os.MkdirAll(filepath.Dir(pendingPath), 0o755)
+		_ = os.WriteFile(fstabPath, []byte("UUID="+slotADefaultESPUUID+" /boot/efi vfat defaults 0 2\nUUID="+slotADefaultBootUUID+" /boot ext4 defaults 0 2\n"), 0o644)
+		_ = os.WriteFile(dropinPath, []byte(slotAIsolateMkinitcpioBody), 0o644)
+		_ = os.WriteFile(pendingPath, []byte("pending\n"), 0o644)
+
+		limineRan := false
+		_, err := PrepSlotA(context.Background(), ABPrepOptions{
+			RootDir: root,
+			Apply:   true,
+			IsRoot:  func() bool { return true },
+			Inspect: func(context.Context) (*ABPrepStatus, error) {
+				return &ABPrepStatus{
+					ESPUUID:            "",
+					BootUUID:           "",
+					RootUUID:           "11111111-2222-3333-4444-555555555555",
+					ESPIsolated:        false,
+					BootIsolated:       false,
+					RootIsolated:       true,
+					FstabClean:         true,
+					MkinitcpioIsolated: false,
+					Problems:           []string{"pending rebuild"},
+				}, nil
+			},
+			CheckMounted: func(mp string) (bool, error) {
+				return mp != "/boot", nil
+			},
+			RunLimine: func(context.Context) error {
+				limineRan = true
+				return nil
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "/boot") {
+			t.Fatalf("expected error refusing limine-update while /boot is unmounted, got %v", err)
+		}
+		if limineRan {
+			t.Fatal("limine-update ran while /boot was unmounted")
+		}
+		if _, serr := os.Stat(pendingPath); serr != nil {
+			t.Fatalf("pending rebuild marker was cleared despite unmounted /boot: %v", serr)
+		}
+	})
+
+	t.Run("writes pending rebuild marker before relabeling ESP or /boot", func(t *testing.T) {
+		root := t.TempDir()
+		fstabPath := filepath.Join(root, "etc/fstab")
+		dropinPath := filepath.Join(root, strings.TrimPrefix(slotAIsolateMkinitcpioPath, "/"))
+		pendingPath := filepath.Join(root, strings.TrimPrefix(slotAPendingRebuildPath, "/"))
+		_ = os.MkdirAll(filepath.Dir(fstabPath), 0o755)
+		_ = os.MkdirAll(filepath.Dir(dropinPath), 0o755)
+		_ = os.WriteFile(fstabPath, []byte("UUID="+OmarchyStockESPUUID+" /boot/efi vfat defaults 0 2\nUUID="+slotADefaultBootUUID+" /boot ext4 defaults 0 2\n"), 0o644)
+		_ = os.WriteFile(dropinPath, []byte(slotAIsolateMkinitcpioBody), 0o644)
+
+		markerExistedDuringRelabel := false
+		_, err := PrepSlotA(context.Background(), ABPrepOptions{
+			RootDir: root,
+			Apply:   true,
+			IsRoot:  func() bool { return true },
+			Inspect: func(context.Context) (*ABPrepStatus, error) {
+				return &ABPrepStatus{
+					ESPUUID:            OmarchyStockESPUUID,
+					BootUUID:           slotADefaultBootUUID,
+					RootUUID:           "11111111-2222-3333-4444-555555555555",
+					ESPDevice:          "/dev/nvme0n1p4",
+					BootDevice:         "/dev/nvme0n1p5",
+					RootDevice:         "/dev/mapper/root",
+					ESPIsolated:        false,
+					BootIsolated:       true,
+					RootIsolated:       true,
+					FstabClean:         false,
+					MkinitcpioIsolated: true,
+				}, nil
+			},
+			RelabelESP: func(context.Context, string) error {
+				if _, serr := os.Stat(pendingPath); serr == nil {
+					markerExistedDuringRelabel = true
+				}
+				return errors.New("simulated crash mid-relabel")
+			},
+			RunLimine: func(context.Context) error { t.Fatal("unexpected RunLimine"); return nil },
+			runCmd: func(context.Context, string, ...string) ([]byte, error) {
+				t.Fatal("unexpected runCmd")
+				return nil, nil
+			},
+			relabelFAT: func(context.Context, string, string, string) error { t.Fatal("unexpected relabelFAT"); return nil },
+			runE2fsck:  func(context.Context, string) error { t.Fatal("unexpected runE2fsck"); return nil },
+		})
+		if err == nil {
+			t.Fatal("expected relabel error")
+		}
+		if !markerExistedDuringRelabel {
+			t.Fatal("pending rebuild marker was not written before ESP relabel started")
+		}
+	})
+
+	t.Run("isMountpointInMountinfo matches exact mountpoint entries", func(t *testing.T) {
+		sample := "28 1 259:2 / / rw,relatime - btrfs /dev/mapper/root rw\n" +
+			"41 28 259:5 / /boot-other rw,relatime - ext4 /dev/nvme0n1p9 rw\n" +
+			"42 28 259:4 / /boot/efi rw,relatime - vfat /dev/nvme0n1p4 rw\n"
+		if isMountpointInMountinfo(sample, "/boot") {
+			t.Fatal("expected /boot to be unmounted (must not match /boot-other or /boot/efi)")
+		}
+		if !isMountpointInMountinfo(sample, "/boot/efi") {
+			t.Fatal("expected /boot/efi to match")
+		}
+	})
+}
+
+type cancelDuringFlashSim struct {
+	*Sim
+	onFlash func(ctx context.Context) (*api.ImageFlashResult, error)
+}
+
+func (c *cancelDuringFlashSim) FlashImage(ctx context.Context, job string, args api.ImageFlashArgs, fetch Fetcher) (*api.ImageFlashResult, error) {
+	return c.onFlash(ctx)
+}
+
+func TestAgentImageFlashRefusesToArmWhenContextCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sim := &cancelDuringFlashSim{
+		Sim: NewSim(t.TempDir()),
+		onFlash: func(context.Context) (*api.ImageFlashResult, error) {
+			cancel()
+			return &api.ImageFlashResult{RunID: "ab-canceled", SlotBIndex: "3"}, nil
+		},
+	}
+	a := New(&Config{}, sim, nil)
+	cmd := api.Command{
+		ID:    "c-cancel-arm",
+		JobID: "j-cancel-arm",
+		Kind:  api.CmdImageFlash,
+		Args:  json.RawMessage(`{"run_id":"ab-canceled","source":{"channel":"edge"}}`),
+	}
+	_, aa, err := a.imageFlash(ctx, cmd, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled when ctx canceled during FlashImage, got err=%v", err)
+	}
+	if aa != nil {
+		t.Fatalf("expected nil afterAck when ctx is canceled (must not arm Slot B), got %+v", aa)
+	}
 }

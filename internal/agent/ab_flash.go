@@ -199,16 +199,33 @@ func (f *ABFlasher) blessNext(ctx context.Context, index string) error {
 }
 
 func (f *ABFlasher) mount(ctx context.Context, opts, dev, target string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Run mount with an uncanceled context so a cancel arriving after mount(2)
+	// succeeds cannot kill mount(8) and leave Slot B mounted; if mount still
+	// fails or ctx canceled during mount, unmount before returning.
+	mctx := context.WithoutCancel(ctx)
+	var err error
 	if f.Mount != nil {
-		return f.Mount(ctx, opts, dev, target)
+		err = f.Mount(mctx, opts, dev, target)
+	} else {
+		var args []string
+		if opts != "" {
+			args = append(args, "-o", opts)
+		}
+		args = append(args, dev, target)
+		if out, cerr := exec.CommandContext(mctx, "mount", args...).CombinedOutput(); cerr != nil {
+			err = fmt.Errorf("mount %s -> %s: %v: %s", dev, target, cerr, strings.TrimSpace(string(out)))
+		}
 	}
-	var args []string
-	if opts != "" {
-		args = append(args, "-o", opts)
+	if err != nil {
+		_ = f.unmount(context.Background(), target)
+		return err
 	}
-	args = append(args, dev, target)
-	if out, err := exec.CommandContext(ctx, "mount", args...).CombinedOutput(); err != nil {
-		return fmt.Errorf("mount %s -> %s: %v: %s", dev, target, err, strings.TrimSpace(string(out)))
+	if cerr := ctx.Err(); cerr != nil {
+		_ = f.unmount(context.Background(), target)
+		return cerr
 	}
 	return nil
 }
