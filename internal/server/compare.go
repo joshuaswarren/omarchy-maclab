@@ -98,7 +98,7 @@ func (s *Server) hCompare(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, 1<<16, &req) {
 		return
 	}
-	j, err := s.queueCompare(leaser(r), req)
+	j, err := s.queueCompare(actorOf(r), req)
 	if err != nil {
 		httpErr(w, statusOf(err), "%v", err)
 		return
@@ -106,11 +106,11 @@ func (s *Server) hCompare(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, j)
 }
 
-func (s *Server) queueCompare(p Person, req api.CompareRequest) (*api.Job, error) {
-	if !p.isMaintainer() {
-		return nil, refuse(403, "a Compare is for Maintainers")
-	}
+func (s *Server) queueCompare(p actor, req api.CompareRequest) (*api.Job, error) {
 	v := s.dev(req.Mac)
+	if err := s.may(p, v, toCompare); err != nil {
+		return nil, err
+	}
 	if v == nil {
 		return nil, refuse(404, "no Mac %q", req.Mac)
 	}
@@ -145,11 +145,11 @@ func (s *Server) queueCompare(p Person, req api.CompareRequest) (*api.Job, error
 // retryCompare queues old's Compare again, as p: the same Mac, the Package
 // sets and Benchmark set as old kept them (a set never changes), the same
 // tier and flags.
-func (s *Server) retryCompare(p Person, old *api.Job) (*api.Job, error) {
-	if !p.isMaintainer() {
-		return nil, refuse(403, "a Compare is for Maintainers")
-	}
+func (s *Server) retryCompare(p actor, old *api.Job) (*api.Job, error) {
 	v := s.dev(old.Spec.Device)
+	if err := s.may(p, v, toCompare); err != nil {
+		return nil, err
+	}
 	if v == nil {
 		return nil, refuse(404, "no Mac %q", old.Spec.Device)
 	}
@@ -167,7 +167,7 @@ func (s *Server) retryCompare(p Person, old *api.Job) (*api.Job, error) {
 
 // submitCompare queues the Compare cs on Mac v under p's Lease, taken for
 // the job when p holds none.
-func (s *Server) submitCompare(p Person, v *dev, mac string, cs api.CompareSpec, retryOf string) (*api.Job, error) {
+func (s *Server) submitCompare(p actor, v *dev, mac string, cs api.CompareSpec, retryOf string) (*api.Job, error) {
 	if cs.MacOS && !s.macOS().enrolled(mac, v.snapshot().ID) {
 		return nil, refuse(409, "%s's macOS runner is not enrolled: enroll it first (lab macos enroll %s), or leave out --macos", mac, mac)
 	}
@@ -182,8 +182,8 @@ func (s *Server) submitCompare(p Person, v *dev, mac string, cs api.CompareSpec,
 			}
 		}
 	}
-	if !s.holdsLease(v, p) {
-		if _, err := s.takeLease(v, p, compareHolder, leaseDefault); err != nil {
+	if !s.holdsLease(v, p.Person) {
+		if _, err := s.takeLease(v, p.Person, compareHolder, leaseDefault); err != nil {
 			return nil, err
 		}
 		cs.LeaseTaken = true
@@ -192,7 +192,7 @@ func (s *Server) submitCompare(p Person, v *dev, mac string, cs api.CompareSpec,
 		fmt.Sprintf("a Compare of %s (A) and %s (B), %s tier", cs.Before, cs.After, cs.Tier))
 	if err != nil {
 		if cs.LeaseTaken {
-			s.releaseLease(v, p, compareHolder, false, "")
+			s.releaseLease(v, p.Person, compareHolder, false, "")
 		}
 		return nil, refuse(code, "%v", err)
 	}

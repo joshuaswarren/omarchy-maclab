@@ -327,7 +327,7 @@ func (s *Server) submitMacOSRun(v *dev, run *api.MacOSRun) (*api.Job, error) {
 		return nil, fmt.Errorf("job %s boots macOS for it already", run.Job)
 	}
 	d := v.snapshot()
-	j, _, err := s.submit(Person{}, *macOSJobSpec(d.Name, run.ID), "", fmt.Sprintf("macOS run %s: %s's Full list at macOS %s (%s)", run.ID, run.Set, run.Version, run.Build))
+	j, _, err := s.submit(theLab(labMacOSRun), *macOSJobSpec(d.Name, run.ID), "", fmt.Sprintf("macOS run %s: %s's Full list at macOS %s (%s)", run.ID, run.Set, run.Version, run.Build))
 	if err != nil {
 		return nil, err
 	}

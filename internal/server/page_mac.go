@@ -255,8 +255,8 @@ func (s *Server) pMacWindow(w http.ResponseWriter, r *http.Request) {
 // renderMac writes a Mac's page; with a refusal of one of its buttons, it
 // is said above the tabs under its own status.
 func (s *Server) renderMac(w http.ResponseWriter, r *http.Request, v *dev, tab string, refused error) {
-	p := leaser(r)
-	c := callerAs(p)
+	who := actorFor(leaser(r))
+	p, c := who.Person, who.as
 	d := s.viewFor(c, v)
 	own := d.VolunteerID != 0 && d.VolunteerID == p.AccountID
 	data := macPageData{Tab: tab, Mac: s.macRow(v, d, p, s.holdsLease(v, p)), Path: "/macs/" + url.PathEscape(d.Name),
@@ -278,7 +278,7 @@ func (s *Server) renderMac(w http.ResponseWriter, r *http.Request, v *dev, tab s
 	data.MacOSWait = s.macOSWaitWords(v, p)
 	switch tab {
 	case tabLive:
-		data.Fence, data.Live = s.macLive(r, v, d, c, data.Mac)
+		data.Fence, data.Live = s.macLive(r, v, d, who, data.Mac)
 	case tabRecords:
 		s.macRecords(&data, v, d, p, p.isMaintainer() || own)
 	default:
@@ -364,10 +364,11 @@ func (s *Server) macJobs(c caller, d DeviceView) []macJobRow {
 // macEventsShown is how many kernel events Live starts with.
 const macEventsShown = 100
 
-// macLive is Live for c: the fence for an M team member who may not watch
+// macLive is Live for who: the fence for an M team member who may not watch
 // the Mac, else what the page's script shows and keeps fresh.
-func (s *Server) macLive(r *http.Request, v *dev, d DeviceView, c caller, row macRow) (*liveFence, *liveData) {
-	watch := s.mayDo(c, v, actWatch)
+func (s *Server) macLive(r *http.Request, v *dev, d DeviceView, who actor, row macRow) (*liveFence, *liveData) {
+	c := who.as
+	watch := s.may(who, v, toWatch)
 	if c.team != "" && watch != nil {
 		f := &liveFence{CanLease: row.CanLease}
 		if d.Lease != nil {
@@ -390,7 +391,7 @@ func (s *Server) macLive(r *http.Request, v *dev, d DeviceView, c caller, row ma
 	}
 	if d.Cable != nil && !live.ViewOnly {
 		live.Reset = &liveReset{Why: d.Cable.NoHardReset, Sentence: hardResetSentence(d.Name)}
-		if err := s.fence(v, leaser(r), fenceReset); err != nil {
+		if err := s.may(who, v, toReset); err != nil {
 			live.Reset.Why = err.Error()
 		}
 	}
@@ -479,8 +480,7 @@ func (s *Server) pMacHardReset(w http.ResponseWriter, r *http.Request) {
 	if !s.sure(w, r, hardResetSentence(name), macPagePath(name, tabLive)) {
 		return
 	}
-	p := leaser(r)
-	_, err := s.hardResetBy(r.Context(), v, p)
+	_, err := s.hardResetBy(r.Context(), v, actorFor(leaser(r)))
 	s.backToMacs(w, r, err)
 }
 

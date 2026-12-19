@@ -394,7 +394,7 @@ func (s *Server) queueFirstBaseline(v *dev) {
 	if !stillNeeded {
 		return
 	}
-	j, _, err := s.submitLocked(v, Person{}, api.JobSpec{Device: name, Baseline: true}, "")
+	j, _, err := s.submitLocked(v, theLab(labFirstBaseline), api.JobSpec{Device: name, Baseline: true}, "")
 	if err != nil {
 		v.recordFirstBaselineErr(err, "the first baseline was not queued")
 		return

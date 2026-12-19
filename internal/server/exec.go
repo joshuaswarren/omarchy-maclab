@@ -28,13 +28,9 @@ func (s *Server) hExec(w http.ResponseWriter, r *http.Request) {
 	if a.TimeoutSec <= 0 || a.TimeoutSec > 3600 {
 		a.TimeoutSec = 120
 	}
-	p := leaser(r)
-	err := s.fence(v, p, fenceExec)
-	if err == nil {
-		if e := s.mayDo(callerOf(r), v, actExec); e != nil {
-			err = refuse(403, "%v", e)
-		}
-	}
+	who := actorOf(r)
+	p := who.Person
+	err := s.may(who, v, toExec)
 	name := v.snapshot().Name
 	if err == nil && !v.alive() {
 		err = refuse(409, "%s is offline, and lab exec reaches a Mac only through lab-agent. %s", name, api.NoSerialConsole)
@@ -52,7 +48,7 @@ func (s *Server) hExec(w http.ResponseWriter, r *http.Request) {
 	ended := func() error {
 		return refuse(409, "your Lease on %s ended as this command arrived, so it was not sent: `lab lease %s`", name, name)
 	}
-	if err == nil && (session == r || !s.holdsLease(v, p)) {
+	if err == nil && (session == r || s.may(who, v, toKeepExec) != nil) {
 		err = ended()
 	}
 	if err != nil {
@@ -73,14 +69,14 @@ func (s *Server) hExec(w http.ResponseWriter, r *http.Request) {
 	// was queued after the Lease ended, ran out under its job, or the
 	// session was cut. sendIf asks it holding v.mu.
 	stillLeased := func() error {
-		switch l := v.liveLeaseLocked(); {
+		switch err := s.mayLocked(who, v, toSendExec); {
 		case r.Context().Err() != nil:
 			return errNotSent{errors.New("its caller left before it was sent")}
 		case v.updating != nil:
 			return errNotSent{v.updatingRefusalLocked("this command was not sent")}
-		case l != nil && leaseIsOf(l, p) && l.Extended:
-			return errNotSent{refuse(409, "%s, so this command was not sent", extendedOnly(l, name, fenceExec.what))}
-		case l == nil || !leaseIsOf(l, p) || session.Context().Err() != nil:
+		case err != nil && err != errNoLease:
+			return errNotSent{refuse(409, "%v, so this command was not sent", err)}
+		case err != nil || session.Context().Err() != nil:
 			return errNotSent{ended()}
 		}
 		return nil

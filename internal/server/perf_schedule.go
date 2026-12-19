@@ -319,7 +319,7 @@ func (s *Server) submitScheduled(v *dev, spec api.JobSpec) (j *api.Job, what str
 		return j, "its macOS run " + run.ID, err
 	}
 	ps := spec.Performance
-	j, _, err = s.submit(Person{}, spec, "", fmt.Sprintf("scheduled: Release %s with %s's %s list, %d %s missing on this Mac",
+	j, _, err = s.submit(theLab(labPerfRun), spec, "", fmt.Sprintf("scheduled: Release %s with %s's %s list, %d %s missing on this Mac",
 		ps.Release, ps.Bench, ps.List, len(ps.Metrics), plural(len(ps.Metrics), "benchmark", "benchmarks")))
 	return j, fmt.Sprintf("a Performance run of Release %s (%s list)", ps.Release, ps.List), err
 }

@@ -92,12 +92,12 @@ func (s *Server) pBoot(w http.ResponseWriter, r *http.Request) {
 }
 
 // noJobsOn is why the person queues no job on v now, or nil.
-func (s *Server) noJobsOn(v *dev, p Person) error {
+func (s *Server) noJobsOn(v *dev, who actor) error {
 	d := v.snapshot()
 	if d.State == api.StateLeft {
 		return refuse(409, "%s left the lab", d.Name)
 	}
-	if err := s.fence(v, p, fenceJobs); err != nil {
+	if err := s.may(who, v, toBoot); err != nil {
 		return err
 	}
 	switch {
@@ -123,7 +123,7 @@ func (s *Server) renderBoot(w http.ResponseWriter, r *http.Request, form bootFor
 	chosen := false
 	for _, v := range devs {
 		d := s.view(v)
-		err := s.noJobsOn(v, p)
+		err := s.noJobsOn(v, actorFor(p))
 		if err != nil {
 			if d.Name == form.Mac && d.State != api.StateLeft && refused == nil {
 				data.NotOffered = err.Error()
@@ -205,7 +205,8 @@ func (f bootForm) spec(holder string) (api.JobSpec, error) {
 }
 
 func (s *Server) pBootIt(w http.ResponseWriter, r *http.Request) {
-	p := leaser(r)
+	who := actorFor(leaser(r))
+	p := who.Person
 	field := func(name string) string { return strings.TrimSpace(r.PostFormValue(name)) }
 	form := bootForm{Mac: field("mac"), Kernel: field("kernel"), SHA: field("sha"), Source: field("source"), Cmdline: field("cmdline"),
 		Scripts: strings.TrimSpace(strings.ReplaceAll(r.PostFormValue("scripts"), "\r", "")), Timeout: field("timeout"),
@@ -218,10 +219,7 @@ func (s *Server) pBootIt(w http.ResponseWriter, r *http.Request) {
 		err  error
 	)
 	if r.PostFormValue("crash") != "" {
-		switch {
-		case !p.isMaintainer():
-			err = refuse(403, "a Crash test is a Maintainer's")
-		case form.Mac == "":
+		if err = s.may(who, s.dev(form.Mac), toCrash); err == nil && form.Mac == "" {
 			err = refuse(400, "Choose a Mac.")
 		}
 		spec = api.JobSpec{Device: form.Mac, Holder: p.Handle, Crash: "panic"}
@@ -238,7 +236,7 @@ func (s *Server) pBootIt(w http.ResponseWriter, r *http.Request) {
 	if spec.Crash != "" && !s.sure(w, r, crashSentence, "/boot?mac="+url.QueryEscape(form.Mac)) {
 		return
 	}
-	j, code, err := s.submit(p, spec, "")
+	j, code, err := s.submit(who, spec, "")
 	if err != nil {
 		var refused *refusal
 		if !errors.As(err, &refused) {

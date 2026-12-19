@@ -230,8 +230,8 @@ func (s *Server) takeLease(v *dev, p Person, holder string, ttl time.Duration) (
 	s.lapse(v)
 	s.leaseMu.Lock()
 	defer s.leaseMu.Unlock()
-	found, err := s.mayLease(v, p, holder)
-	if err != nil {
+	var found leaseAsked
+	if err := s.may(actorFor(p), v, toLease(holder, &found)); err != nil {
 		return api.Lease{}, err
 	}
 	v.mu.Lock()
@@ -280,18 +280,17 @@ func (s *Server) releaseLease(v *dev, p Person, holder string, force bool, why s
 	changed := func() error {
 		return refuse(409, "%s's lease changed meanwhile; look again before releasing it", name)
 	}
+	if l == nil {
+		return nil
+	}
+	if err := s.may(actorFor(p), v, toEndLease(l, holder, force)); err != nil {
+		return err
+	}
 	switch {
-	case l == nil:
 	case leaseIsOf(l, p) && (holder == "" || l.Holder == holder):
 		if !s.endLease(v, l, leaseEnding{event: api.LeaseReleased}) {
 			return changed()
 		}
-	case !force && !leaseIsOf(l, p):
-		return refuse(409, "%s is leased by %s %s; only %s can release it, or a Maintainer with `lab release %s --force`", name, l.Who(), until(l), orStr(l.Owner(), l.Holder), name)
-	case !force:
-		return refuse(409, "leased by %s, not %s", l.Holder, holder)
-	case !p.isMaintainer():
-		return refuse(403, "only a Maintainer ends another person's Lease")
 	default:
 		end := endedByMaintainer(p, why)
 		end.note = "ended early by Maintainer " + p.Handle + " (lab release --force)"
@@ -362,17 +361,16 @@ var (
 	fenceExec = fenced{what: "lab exec", own: true}
 )
 
-// fence is why p may not do f on v now, or nil. An M team member needs
+// fenceLocked is why p may not do f on v now, or nil. An M team member needs
 // their own Lease on the Mac. A Maintainer acts on a free Mac, and under
 // another person's Lease waits or ends it. A Lease extended for its running
 // job passes nothing new, its holder's either. Screenshots and the live
 // journal are fenced in mayDo, where a Volunteer's Mac's rules for them are.
-func (s *Server) fence(v *dev, p Person, f fenced) error {
+// Caller holds v.mu.
+func (s *Server) fenceLocked(v *dev, p Person, f fenced) error {
 	if !p.OnMTeam() {
 		return refuse(403, "%s on a Mac is for the M team and Maintainers", f.what)
 	}
-	v.mu.Lock()
-	defer v.mu.Unlock()
 	l, name := v.liveLeaseLocked(), v.d.Name
 	switch {
 	case l != nil && leaseIsOf(l, p):
@@ -467,25 +465,10 @@ func (s *Server) submitter(j *api.Job) Person {
 // withoutItsLease is why a job may not start on v now, or "": an M team
 // member's job runs only under their own Lease.
 func (r *jobRun) withoutItsLease() string {
-	if r.j.AccountID == 0 {
-		return ""
+	if err := r.s.may(r.s.actorOfJob(r.j), r.v, toStartJob(r.j)); err != nil {
+		return err.Error()
 	}
-	p := r.s.submitter(r.j)
-	r.v.mu.Lock()
-	defer r.v.mu.Unlock()
-	return r.withoutItsLeaseLocked(p)
-}
-
-// withoutItsLeaseLocked is withoutItsLease for p, the job's submitter.
-// Caller holds r.v.mu.
-func (r *jobRun) withoutItsLeaseLocked(p Person) string {
-	if r.j.AccountID == 0 || p.isMaintainer() {
-		return ""
-	}
-	if l := r.v.liveLeaseLocked(); l != nil && leaseIsOf(l, p) {
-		return ""
-	}
-	return "@" + r.j.Maintainer + " holds no Lease on " + r.j.Spec.Device + " any more"
+	return ""
 }
 
 // parkedJob is a queued job someone else's lease holds back: who it is for,
@@ -499,11 +482,10 @@ type parkedJob struct {
 // running now, or "" when it doesn't: no lease is live, or the job is its
 // holder's own. Caller holds v.mu.
 func (v *dev) leaseHoldsBackLocked(o jobOwner) string {
-	l := v.liveLeaseLocked()
-	if l == nil || leaseCovers(l, o) {
-		return ""
+	if err := v.s.mayLocked(actorOfOwner(o), v, toTakeTurn(o)); err != nil {
+		return err.Error()
 	}
-	return fmt.Sprintf("%s is leased by %s %s", v.d.Name, l.Who(), until(l))
+	return ""
 }
 
 // park sets a queued job aside while someone else's lease holds the Mac, so

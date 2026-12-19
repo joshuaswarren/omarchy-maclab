@@ -236,7 +236,8 @@ func (s *Server) macRow(v *dev, d DeviceView, p Person, mine bool) macRow {
 	if mine {
 		return row
 	}
-	found, err := s.mayLease(v, p, p.Handle)
+	var found leaseAsked
+	err := s.may(actorFor(p), v, toLease(p.Handle, &found))
 	switch {
 	case err == nil:
 		row.CanLease = true
@@ -309,15 +310,16 @@ func (s *Server) macsByChip(macs []macRow, empty bool) (rows []macsRow, pictures
 
 // macMenuOf is what v's card's ⋯ menu offers p beyond the Lease's buttons.
 func (s *Server) macMenuOf(v *dev, d DeviceView, p Person, mine bool) macMenu {
-	m := macMenu{Live: s.mayDo(callerAs(p), v, actWatch) == nil}
-	if d.Cable != nil && !d.IsVolunteer() && (p.isMaintainer() || mine) {
+	who := actorFor(p)
+	m := macMenu{Live: s.may(who, v, toWatch) == nil}
+	if d.Cable != nil && !d.IsVolunteer() && s.may(who, v, toBeOfferedReset(mine)) == nil {
 		m.Reset, m.ResetSentence = true, hardResetSentence(d.Name)
-		if err := s.hardResetRefusal(v, p); err != nil {
+		if err := s.hardResetRefusal(v, who); err != nil {
 			m.ResetWhy = strings.TrimPrefix(err.Error(), "no Hard reset was sent: ")
 		}
 	}
 	if d.ActiveJob != "" {
-		if j, err := s.store.job(d.ActiveJob); err == nil && mayCancel(p, j) == nil {
+		if j, err := s.store.job(d.ActiveJob); err == nil && s.may(who, v, toCancel(j)) == nil {
 			m.CancelJob, m.CancelSentence = j.ID, cancelSentence(j)
 		}
 	}
@@ -442,8 +444,8 @@ func (s *Server) pMacsRenew(w http.ResponseWriter, r *http.Request) {
 	v.mu.Lock()
 	l := v.liveLeaseLocked()
 	v.mu.Unlock()
-	if l == nil || !leaseIsOf(l, p) {
-		s.backToMacs(w, r, refuse(409, "you hold no Lease on %s to renew", v.snapshot().Name))
+	if err := s.may(actorFor(p), v, toRenew(l)); err != nil {
+		s.backToMacs(w, r, err)
 		return
 	}
 	_, err := s.takeLease(v, p, l.Holder, 0)
@@ -464,8 +466,8 @@ func (s *Server) pMacsRelease(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := leaser(r)
-	if !s.holdsLease(v, p) {
-		s.backToMacs(w, r, refuse(409, "you hold no Lease on %s to release", name))
+	if err := s.may(actorFor(p), v, toRelease); err != nil {
+		s.backToMacs(w, r, err)
 		return
 	}
 	s.backToMacs(w, r, s.releaseLease(v, p, "", false, ""))

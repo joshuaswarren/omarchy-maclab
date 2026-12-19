@@ -216,7 +216,7 @@ func TestAJobsPageShowsTheJobAndItsButtons(t *testing.T) {
 	}
 
 	grace.mustLease("m1-pro", "grace@laptop", 0)
-	queued, code, err := l.s.submit(*l.personOf(lrGrace), api.JobSpec{Device: "m1-pro", Holder: "grace"}, "")
+	queued, code, err := l.s.submit(actorFor(*l.personOf(lrGrace)), api.JobSpec{Device: "m1-pro", Holder: "grace"}, "")
 	if err != nil {
 		t.Fatalf("grace's job: %d %v", code, err)
 	}
@@ -243,7 +243,7 @@ func TestAJobsPageShowsTheJobAndItsButtons(t *testing.T) {
 	}
 
 	// A Maintainer cancels any job, and the job says who did.
-	hers, _, err := l.s.submit(*l.personOf(lrGrace), api.JobSpec{Device: "m1-pro", Holder: "grace"}, "")
+	hers, _, err := l.s.submit(actorFor(*l.personOf(lrGrace)), api.JobSpec{Device: "m1-pro", Holder: "grace"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2005,12 +2005,12 @@ func (s *Server) hReset(w http.ResponseWriter, r *http.Request) {
 	if v == nil {
 		return
 	}
-	p := leaser(r)
+	who := actorOf(r)
 	if port := r.URL.Query().Get("prove"); port != "" {
-		s.hProve(w, r, v, p, port)
+		s.hProve(w, r, v, who, port)
 		return
 	}
-	said, err := s.hardResetBy(r.Context(), v, p)
+	said, err := s.hardResetBy(r.Context(), v, who)
 	if err != nil {
 		httpErr(w, statusOf(err), "%v", err)
 		return
@@ -2018,12 +2018,12 @@ func (s *Server) hReset(w http.ResponseWriter, r *http.Request) {
 	io.WriteString(w, said+"\n")
 }
 
-// hardResetRefusal is why p may send no Hard reset to v's Mac now, or nil:
+// hardResetRefusal is why who may send no Hard reset to v's Mac now, or nil:
 // what hardResetBy refuses, asked without sending one, so that Macs offers
 // only a Hard reset the lab would take.
-func (s *Server) hardResetRefusal(v *dev, p Person) error {
+func (s *Server) hardResetRefusal(v *dev, who actor) error {
 	// A reset restarts the Mac, so a Lease fences it like a job.
-	if err := s.fence(v, p, fenceReset); err != nil {
+	if err := s.may(who, v, toReset); err != nil {
 		return err
 	}
 	v.mu.Lock()
@@ -2057,15 +2057,15 @@ func (v *dev) resetBlockedLocked() error {
 	return nil
 }
 
-// hardResetBy is p's Hard reset of v's Mac: allowed to a Maintainer and to
+// hardResetBy is who's Hard reset of v's Mac: allowed to a Maintainer and to
 // the holder of a Lease on it, never on a Volunteer's Mac, and only where
-// the lab can place the Mac. It returns what to tell p once it is sent.
-func (s *Server) hardResetBy(ctx context.Context, v *dev, p Person) (said string, err error) {
-	if err := s.hardResetRefusal(v, p); err != nil {
+// the lab can place the Mac. It returns what to tell them once it is sent.
+func (s *Server) hardResetBy(ctx context.Context, v *dev, who actor) (said string, err error) {
+	if err := s.hardResetRefusal(v, who); err != nil {
 		return "", err
 	}
 	name := v.snapshot().Name
-	why := "Hard reset by " + orStr(p.Handle, "a Maintainer")
+	why := "Hard reset by " + orStr(who.Handle, "a Maintainer")
 	back, err := s.rejoin(v, why)
 	if err != nil {
 		return "", refuse(http.StatusNotFound, "%v", err)
@@ -2079,7 +2079,7 @@ func (s *Server) hardResetBy(ctx context.Context, v *dev, p Person) (said string
 	v.resetting = true
 	v.mu.Unlock()
 	rctx, cancel := s.withTimeout(ctx, s.cfg.ResetWait)
-	go s.fenceWhileWaiting(rctx, cancel, v, p)
+	go s.fenceWhileWaiting(rctx, cancel, v, who)
 	// The Mac as it is when the controller sends the reset: one that
 	// restarted by itself while the reset waited is not taken as back.
 	sent := sentReset{prev: prev}
@@ -2111,7 +2111,7 @@ func (s *Server) hardResetBy(ctx context.Context, v *dev, p Person) (said string
 		})
 	}
 	if err != nil {
-		if ferr := s.fence(v, p, fenceReset); ferr != nil {
+		if ferr := s.may(who, v, toReset); ferr != nil {
 			return "", ferr
 		}
 		if sent.maybe {
@@ -2125,14 +2125,14 @@ func (s *Server) hardResetBy(ctx context.Context, v *dev, p Person) (said string
 	return said + "Hard reset sent to " + name + " through the " + sent.port + " port; watch `lab status " + name + "`", nil
 }
 
-// fenceWhileWaiting calls off p's reset of v, through cancel, as soon as the
-// Lease would refuse it, for as long as it waits its turn at the controller
-// (ctx). Once the controller is sending it, cancel stops nothing.
-func (s *Server) fenceWhileWaiting(ctx context.Context, cancel context.CancelFunc, v *dev, p Person) {
+// fenceWhileWaiting calls off who's reset of v, through cancel, as soon as
+// the Lease would refuse it, for as long as it waits its turn at the
+// controller (ctx). Once the controller is sending it, cancel stops nothing.
+func (s *Server) fenceWhileWaiting(ctx context.Context, cancel context.CancelFunc, v *dev, who actor) {
 	tick := s.clock().NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		if s.fence(v, p, fenceReset) != nil {
+		if s.may(who, v, toReset) != nil {
 			cancel()
 			return
 		}
@@ -2150,12 +2150,13 @@ func (s *Server) fenceWhileWaiting(ctx context.Context, cancel context.CancelFun
 
 // hProve is a Proving reset, which is aimed at a port and not at a Mac:
 // Maintainers only.
-func (s *Server) hProve(w http.ResponseWriter, r *http.Request, v *dev, p Person, port string) {
+func (s *Server) hProve(w http.ResponseWriter, r *http.Request, v *dev, who actor, port string) {
+	if err := s.may(who, v, toProve); err != nil {
+		httpErr(w, statusOf(err), "%v", err)
+		return
+	}
 	rid, ok := s.oob.PortOf(port)
 	switch {
-	case !p.isMaintainer():
-		httpErr(w, http.StatusForbidden, "a Proving reset is a Maintainer's: it is aimed at a port, not at a Mac")
-		return
 	case !ok && len(s.oob.Members()) > 1:
 		httpErr(w, http.StatusBadRequest, "no port %q: the lab's ports are %s", port, strings.Join(s.oob.Names(), ", "))
 		return
@@ -2163,11 +2164,11 @@ func (s *Server) hProve(w http.ResponseWriter, r *http.Request, v *dev, p Person
 		httpErr(w, http.StatusBadRequest, "no port %q: the lab server's ports are left, middle and right, facing its back", port)
 		return
 	}
-	if err := s.fence(v, p, fenceReset); err != nil {
+	if err := s.may(who, v, toReset); err != nil {
 		httpErr(w, statusOf(err), "%v", err)
 		return
 	}
-	s.held(w, r, func() (any, error) { return s.prove(v, rid, p.Handle) })
+	s.held(w, r, func() (any, error) { return s.prove(v, rid, who.Handle) })
 }
 
 func (s *Server) hSubmit(w http.ResponseWriter, r *http.Request) {
@@ -2186,7 +2187,7 @@ func (s *Server) hSubmit(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 400, "a Performance run or macOS run is labd's own: lab perf rerun asks for one")
 		return
 	}
-	j, code, err := s.submit(leaser(r), spec, "")
+	j, code, err := s.submit(actorOf(r), spec, "")
 	if err != nil {
 		httpErr(w, code, "%v", err)
 		return
@@ -2196,7 +2197,7 @@ func (s *Server) hSubmit(w http.ResponseWriter, r *http.Request) {
 
 // Submit validates and queues a job that labd queues itself, for no Maintainer.
 func (s *Server) Submit(spec api.JobSpec) (*api.Job, int, error) {
-	return s.submit(Person{}, spec, "")
+	return s.submit(theLab(labJob), spec, "")
 }
 
 // Retry queues a finished job again as a new job: the same Mac, kernel,
@@ -2207,11 +2208,11 @@ func (s *Server) Submit(spec api.JobSpec) (*api.Job, int, error) {
 // recorded, never from wherever a branch points now or the Mac's config as
 // it is now.
 func (s *Server) Retry(id, holder string) (*api.Job, int, error) {
-	return s.retry(Person{}, id, holder)
+	return s.retry(theLab(labJob), id, holder)
 }
 
-// retry is Retry for the person who asked.
-func (s *Server) retry(by Person, id, holder string) (*api.Job, int, error) {
+// retry is Retry for who asked.
+func (s *Server) retry(by actor, id, holder string) (*api.Job, int, error) {
 	old, err := s.store.job(id)
 	if err != nil {
 		return nil, 404, fmt.Errorf("no job %s", id)
@@ -2320,13 +2321,13 @@ func validateRequiredWatchdog(tests []api.TestSpec, d api.Device) error {
 }
 
 // submit queues a job for the person who asked, a Maintainer or an M team
-// member, or for labd itself (nobody); retryOf names the job it retries,
+// member, or for one of the lab's own actors; retryOf names the job it retries,
 // whose source may come with the kernel already built from it, and notes go
 // in the job's events after the first. The job records what lab gate needs
 // to know about its Mac as it is now. An M team member's job needs their
 // own Lease on the Mac, and is never a baseline or a build, nor sets the
 // Mac's recovery policy: those stay with Maintainers.
-func (s *Server) submit(by Person, spec api.JobSpec, retryOf string, notes ...string) (*api.Job, int, error) {
+func (s *Server) submit(by actor, spec api.JobSpec, retryOf string, notes ...string) (*api.Job, int, error) {
 	v := s.dev(spec.Device)
 	if v == nil {
 		return nil, 404, fmt.Errorf("no device %q", spec.Device)
@@ -2334,19 +2335,8 @@ func (s *Server) submit(by Person, spec api.JobSpec, retryOf string, notes ...st
 	if spec.RecoveryMode == api.RecoverySerialAssisted {
 		return nil, statusOf(errNoConsole), errNoConsole
 	}
-	if by.AccountID != 0 && !by.isMaintainer() {
-		if err := s.fence(v, by, fenceJobs); err != nil {
-			return nil, statusOf(err), err
-		}
-		switch {
-		case spec.Baseline:
-			return nil, 403, errors.New("a baseline is a Maintainer's to run")
-		case spec.Source != "" && spec.Kernel == "":
-			return nil, 403, errors.New("building a kernel from source is a Maintainer's until M team builds open: boot a kernel that is already built")
-		case spec.RecoveryMode != "" || spec.RecoveryTransaction != "":
-			// The policy stays on the Mac past the job and the Lease.
-			return nil, 403, errors.New("a Mac's recovery policy is a Maintainer's to set: leave recovery_mode out")
-		}
+	if err := s.may(by, v, toAskJob(&spec)); err != nil {
+		return nil, statusOf(err), err
 	}
 	v.recoveryMu.Lock()
 	defer v.recoveryMu.Unlock()
@@ -2354,7 +2344,7 @@ func (s *Server) submit(by Person, spec api.JobSpec, retryOf string, notes ...st
 }
 
 // submitLocked is submit with v.recoveryMu held.
-func (s *Server) submitLocked(v *dev, by Person, spec api.JobSpec, retryOf string, notes ...string) (*api.Job, int, error) {
+func (s *Server) submitLocked(v *dev, by actor, spec api.JobSpec, retryOf string, notes ...string) (*api.Job, int, error) {
 	maintainer := by.Handle
 	if err := validateRecoveryTransaction(v.snapshot(), spec); err != nil {
 		return nil, 409, err
@@ -2410,7 +2400,7 @@ func (s *Server) submitLocked(v *dev, by Person, spec api.JobSpec, retryOf strin
 		}
 	}
 	if why := needsFull(spec); why != "" {
-		if err := s.mayDo(callerFor(maintainer), v, actScript(why)); err != nil {
+		if err := s.may(by, v, toRunScript(why)); err != nil {
 			return nil, 403, err
 		}
 	}
@@ -2484,16 +2474,11 @@ func (s *Server) submitLocked(v *dev, by Person, spec api.JobSpec, retryOf strin
 		}
 	}
 	owner := jobOwner{account: by.AccountID, holder: spec.Holder, maintainer: maintainer}
-	if by.Handle != "" {
-		if err := s.fence(v, by, fenceJobs); err != nil {
-			return nil, statusOf(err), err
-		}
+	if err := s.may(by, v, toRunJob); err != nil {
+		return nil, statusOf(err), err
 	}
-	v.mu.Lock()
-	leased := v.leaseHoldsBackLocked(owner)
-	v.mu.Unlock()
-	if leased != "" {
-		return nil, 409, errors.New(leased)
+	if err := s.may(by, v, toTakeTurn(owner)); err != nil {
+		return nil, 409, err
 	}
 	now := s.now()
 	msg := "queued"
@@ -2531,7 +2516,7 @@ func (s *Server) submitLocked(v *dev, by Person, spec api.JobSpec, retryOf strin
 
 // hRetry submits a finished job again; ?holder= names who retries it.
 func (s *Server) hRetry(w http.ResponseWriter, r *http.Request) {
-	j, code, err := s.retry(leaser(r), r.PathValue("id"), r.URL.Query().Get("holder"))
+	j, code, err := s.retry(actorOf(r), r.PathValue("id"), r.URL.Query().Get("holder"))
 	if err != nil {
 		httpErr(w, code, "%v", err)
 		return

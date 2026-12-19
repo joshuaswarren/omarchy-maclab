@@ -403,7 +403,7 @@ func (s *Server) pJobRetry(w http.ResponseWriter, r *http.Request) {
 	}
 	// A job queued on the site has the person's handle as its label, as a
 	// Lease taken there has.
-	again, code, err := s.retry(p, j.ID, p.Handle)
+	again, code, err := s.retry(actorFor(p), j.ID, p.Handle)
 	if err != nil {
 		s.renderJob(w, r, j, p, refuse(code, "%v", err))
 		return

@@ -457,10 +457,10 @@ func (s *Server) runJobAsked(ctx context.Context, v *dev, j *api.Job, c *jobCanc
 		// the Mac: a Pause, a Limit, a Lease, a drain or a Hard reset that
 		// came since sends it back to waiting, and a Lease of its person's
 		// that ended since ends it.
-		p := s.submitter(j)
+		who := s.actorOfJob(j)
 		v.mu.Lock()
-		lost := r.withoutItsLeaseLocked(p)
-		if lost == "" && holdLocked() == "" && s.sendJob() {
+		lost := s.mayLocked(who, v, toStartJob(j))
+		if lost == nil && holdLocked() == "" && s.sendJob() {
 			if l := v.liveLeaseLocked(); l != nil && leaseCovers(l, ownerOf(j)) {
 				held := *l
 				held.Job = j.ID
@@ -471,8 +471,8 @@ func (s *Server) runJobAsked(ctx context.Context, v *dev, j *api.Job, c *jobCanc
 			sent = true
 		}
 		v.mu.Unlock()
-		if lost != "" {
-			r.finish(api.OutcomeCanceled, "not run: "+lost)
+		if lost != nil {
+			r.finish(api.OutcomeCanceled, "not run: "+lost.Error())
 			return
 		}
 	}
@@ -748,7 +748,7 @@ func (r *jobRun) retry() {
 		// the kernel is built: the retry boots it again
 		spec.Source, spec.Config = "", ""
 	}
-	j, _, err := r.s.submit(r.s.submitter(r.j), spec, r.j.ID)
+	j, _, err := r.s.submit(r.s.actorOfJob(r.j), spec, r.j.ID)
 	if err != nil {
 		r.ev("not retried: %v", err)
 		return

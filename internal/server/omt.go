@@ -906,7 +906,7 @@ func (s *Server) omtScheduler() {
 			if d.State != api.StateReady || d.ActiveJob != "" || !s.omtWanted(d, api.JobSpec{}) {
 				continue
 			}
-			if s.leased(v) {
+			if s.may(theLab(labRefresh), v, toSchedule) != nil {
 				continue
 			}
 			spec := omtRefresh(d.Name)
@@ -923,7 +923,7 @@ func (s *Server) omtScheduler() {
 			if open, _ := s.store.jobs(d.Name, 1, true); len(open) > 0 {
 				continue
 			}
-			j, _, err := s.Submit(spec)
+			j, _, err := s.submit(theLab(labRefresh), spec, "")
 			if err != nil {
 				s.log.Printf("%s: scheduled omarchy-m-test: %v", d.Name, err)
 				continue

@@ -458,13 +458,13 @@ WHERE c.mac=? AND c.enrollment=? AND c.set_name=? AND c.side=? AND c.target=?`, 
 // Release's list as its verdict has it, every metric of it, under p's
 // Lease, taken for them when they hold none. Its values replace the last
 // only when it succeeds (perf.go).
-func (s *Server) queuePerfRerun(p Person, req api.PerfRerunRequest) (*api.Job, error) {
+func (s *Server) queuePerfRerun(p actor, req api.PerfRerunRequest) (*api.Job, error) {
 	v := s.dev(req.Mac)
 	if v == nil {
 		return nil, refuse(404, "no Mac %q", req.Mac)
 	}
-	if !p.isMaintainer() && !s.holdsLease(v, p) {
-		return nil, refuse(403, "a Performance rerun is a Maintainer's, or the Lease holder's of %s: `lab lease %s` first", req.Mac, req.Mac)
+	if err := s.may(p, v, toRerunPerf); err != nil {
+		return nil, err
 	}
 	bench, err := s.currentBenchSet()
 	if err != nil {
@@ -501,8 +501,8 @@ func (s *Server) queuePerfRerun(p Person, req api.PerfRerunRequest) (*api.Job, e
 	}
 	ps := perfSpec(rel, set, bench, list, metrics)
 	ps.Rerun = true
-	if !s.holdsLease(v, p) {
-		if _, err := s.takeLease(v, p, perfHolder, leaseDefault); err != nil {
+	if !s.holdsLease(v, p.Person) {
+		if _, err := s.takeLease(v, p.Person, perfHolder, leaseDefault); err != nil {
 			return nil, err
 		}
 		ps.LeaseTaken = true
@@ -511,7 +511,7 @@ func (s *Server) queuePerfRerun(p Person, req api.PerfRerunRequest) (*api.Job, e
 		fmt.Sprintf("a Performance rerun of Release %s with %s's %s list: its values replace the last only if it succeeds", rel.Name, bench.Name, list))
 	if err != nil {
 		if ps.LeaseTaken {
-			s.releaseLease(v, p, perfHolder, false, "")
+			s.releaseLease(v, p.Person, perfHolder, false, "")
 		}
 		return nil, refuse(code, "%v", err)
 	}
@@ -523,7 +523,7 @@ func (s *Server) hPerfRerun(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, 1<<12, &req) {
 		return
 	}
-	j, err := s.queuePerfRerun(leaser(r), req)
+	j, err := s.queuePerfRerun(actorOf(r), req)
 	if err != nil {
 		httpErr(w, statusOf(err), "%v", err)
 		return

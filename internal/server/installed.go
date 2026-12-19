@@ -249,7 +249,7 @@ func refusedOnVolunteers(what, mac string) error {
 // validateInstalled refuses everything an installed job can't take. by is
 // who asked, and needs their own Lease on the Mac, a Maintainer too; labd
 // itself (nobody) goes by the holder label of the job.
-func (s *Server) validateInstalled(by Person, v *dev, spec api.JobSpec, d api.Device) (int, error) {
+func (s *Server) validateInstalled(by actor, v *dev, spec api.JobSpec, d api.Device) (int, error) {
 	if d.IsVolunteer() {
 		err := refusedOnVolunteers("an Installed run", d.Name)
 		return statusOf(err), err
@@ -263,11 +263,11 @@ func (s *Server) validateInstalled(by Person, v *dev, spec api.JobSpec, d api.De
 		return 400, errors.New("an installed job boots the installer's own cmdline: --cmdline, --cmdline-base, --cmdline-strip and --verbose-boot are refused")
 	case spec.Baseline || spec.Crash != "" || spec.Publish || len(spec.OMTAllow) > 0:
 		return 400, errors.New("an installed job is not a baseline, crash test or publication, and takes no --omt-allow (exceptions belong to the gate)")
-	case by.Handle != "" && !s.holdsLease(v, by):
-		return 409, fmt.Errorf("an Installed run on %s needs your own Lease on it, a Maintainer's too: `lab lease %s`", d.Name, d.Name)
-	case by.Handle == "" && (d.Lease == nil || d.Lease.Holder != spec.Holder || s.now().After(d.Lease.Expires)):
-		return 409, fmt.Errorf("%s must be leased by the job's holder (%q) for an installed job", d.Name, spec.Holder)
-	case !versionAtLeast(d.Facts.AgentVersion, installedMinAgent):
+	}
+	if err := s.may(by, v, toRunInstalled(spec.Holder, d.Lease)); err != nil {
+		return 409, err
+	}
+	if !versionAtLeast(d.Facts.AgentVersion, installedMinAgent) {
 		return 409, fmt.Errorf("%s runs lab-agent %s; installed jobs need %s or later", d.Name, orStr(d.Facts.AgentVersion, "(unknown)"), installedMinAgent)
 	}
 	// Every test's files are bound to it by name (result.tests[*].files and

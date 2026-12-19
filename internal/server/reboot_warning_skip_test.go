@@ -82,7 +82,7 @@ func TestNoRebootWarningNorWaitForAVolunteersOwnJob(t *testing.T) {
 	v.d.VolunteerID = veraID
 	v.mu.Unlock()
 	start := time.Now()
-	j, code, err := l.s.submit(Person{AccountID: veraID, Handle: "vera", Maintainer: true}, api.JobSpec{
+	j, code, err := l.s.submit(actorFor(Person{AccountID: veraID, Handle: "vera", Maintainer: true}), api.JobSpec{
 		Device: l.name,
 		Kernel: l.artifact("krel=7.2-own-job behavior=ok"),
 	}, "")
