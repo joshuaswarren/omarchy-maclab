@@ -1,0 +1,1354 @@
+# Who may act on a Mac: the act | the Mac | who asks | the Mac's state | labd's answer.
+# A person asks through the act's route, the lab itself through its own actor for the act.
+# "any" is one answer whether the Mac is free, under the asker's own Lease or under another person's.
+# "-" is a question nobody asks: the asker can hold no Lease, or the lab has no actor for the act.
+lab exec | a Lab-owned Mac | Admin | free | 409 lab exec needs your own Lease on MAC, a Maintainer's too: `lab lease MAC`
+lab exec | a Lab-owned Mac | Admin | own Lease | 409 MAC is offline, and lab exec reaches a Mac only through lab-agent. The serial console is not part of Omarchy Mac Lab.
+lab exec | a Lab-owned Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+lab exec | a Lab-owned Mac | Maintainer | free | 409 lab exec needs your own Lease on MAC, a Maintainer's too: `lab lease MAC`
+lab exec | a Lab-owned Mac | Maintainer | own Lease | 409 MAC is offline, and lab exec reaches a Mac only through lab-agent. The serial console is not part of Omarchy Mac Lab.
+lab exec | a Lab-owned Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+lab exec | a Lab-owned Mac | M team member | free | 403 @grace needs their own Lease on MAC for lab exec: `lab lease MAC`
+lab exec | a Lab-owned Mac | M team member | own Lease | 409 MAC is offline, and lab exec reaches a Mac only through lab-agent. The serial console is not part of Omarchy Mac Lab.
+lab exec | a Lab-owned Mac | M team member | another's Lease | 403 @grace needs their own Lease on MAC for lab exec: `lab lease MAC` (it is leased by joshua until 13:00:00)
+lab exec | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+lab exec | a Lab-owned Mac | the lab itself | any | -
+lab exec | a Volunteer's Mac | Admin | free | 409 lab exec needs your own Lease on MAC, a Maintainer's too: `lab lease MAC`
+lab exec | a Volunteer's Mac | Admin | own Lease | 409 MAC is offline, and lab exec reaches a Mac only through lab-agent. The serial console is not part of Omarchy Mac Lab.
+lab exec | a Volunteer's Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+lab exec | a Volunteer's Mac | Maintainer | free | 409 lab exec needs your own Lease on MAC, a Maintainer's too: `lab lease MAC`
+lab exec | a Volunteer's Mac | Maintainer | own Lease | 409 MAC is offline, and lab exec reaches a Mac only through lab-agent. The serial console is not part of Omarchy Mac Lab.
+lab exec | a Volunteer's Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+lab exec | a Volunteer's Mac | M team member | free | 403 @grace needs their own Lease on MAC for lab exec: `lab lease MAC`
+lab exec | a Volunteer's Mac | M team member | own Lease | 409 MAC is offline, and lab exec reaches a Mac only through lab-agent. The serial console is not part of Omarchy Mac Lab.
+lab exec | a Volunteer's Mac | M team member | another's Lease | 403 @grace needs their own Lease on MAC for lab exec: `lab lease MAC` (it is leased by joshua until 13:00:00)
+lab exec | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this is for the M team and Maintainers
+lab exec | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+lab exec | a Volunteer's Mac | the lab itself | any | -
+a job | a Lab-owned Mac | Admin | free | 200
+a job | a Lab-owned Mac | Admin | own Lease | 200
+a job | a Lab-owned Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a job | a Lab-owned Mac | Maintainer | free | 200
+a job | a Lab-owned Mac | Maintainer | own Lease | 200
+a job | a Lab-owned Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a job | a Lab-owned Mac | M team member | free | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC`
+a job | a Lab-owned Mac | M team member | own Lease | 200
+a job | a Lab-owned Mac | M team member | another's Lease | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC` (it is leased by joshua until 13:00:00)
+a job | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a job | a Lab-owned Mac | the lab itself | free | 200
+a job | a Lab-owned Mac | the lab itself | own Lease | -
+a job | a Lab-owned Mac | the lab itself | another's Lease | 409 MAC is leased by joshua until 13:00:00
+a job | a Volunteer's Mac | Admin | free | 200
+a job | a Volunteer's Mac | Admin | own Lease | 200
+a job | a Volunteer's Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a job | a Volunteer's Mac | Maintainer | free | 200
+a job | a Volunteer's Mac | Maintainer | own Lease | 200
+a job | a Volunteer's Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a job | a Volunteer's Mac | M team member | free | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC`
+a job | a Volunteer's Mac | M team member | own Lease | 200
+a job | a Volunteer's Mac | M team member | another's Lease | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC` (it is leased by joshua until 13:00:00)
+a job | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a job | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a job | a Volunteer's Mac | the lab itself | free | 200
+a job | a Volunteer's Mac | the lab itself | own Lease | -
+a job | a Volunteer's Mac | the lab itself | another's Lease | 409 MAC is leased by joshua until 13:00:00
+a job with a script of the caller's | a Lab-owned Mac | Admin | free | 200
+a job with a script of the caller's | a Lab-owned Mac | Admin | own Lease | 200
+a job with a script of the caller's | a Lab-owned Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a job with a script of the caller's | a Lab-owned Mac | Maintainer | free | 200
+a job with a script of the caller's | a Lab-owned Mac | Maintainer | own Lease | 200
+a job with a script of the caller's | a Lab-owned Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a job with a script of the caller's | a Lab-owned Mac | M team member | free | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC`
+a job with a script of the caller's | a Lab-owned Mac | M team member | own Lease | 200
+a job with a script of the caller's | a Lab-owned Mac | M team member | another's Lease | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC` (it is leased by joshua until 13:00:00)
+a job with a script of the caller's | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a job with a script of the caller's | a Lab-owned Mac | the lab itself | any | -
+a job with a script of the caller's | a Volunteer's Mac | Admin | free | 200
+a job with a script of the caller's | a Volunteer's Mac | Admin | own Lease | 200
+a job with a script of the caller's | a Volunteer's Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a job with a script of the caller's | a Volunteer's Mac | Maintainer | free | 200
+a job with a script of the caller's | a Volunteer's Mac | Maintainer | own Lease | 200
+a job with a script of the caller's | a Volunteer's Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a job with a script of the caller's | a Volunteer's Mac | M team member | free | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC`
+a job with a script of the caller's | a Volunteer's Mac | M team member | own Lease | 200
+a job with a script of the caller's | a Volunteer's Mac | M team member | another's Lease | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC` (it is leased by joshua until 13:00:00)
+a job with a script of the caller's | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a job with a script of the caller's | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a job with a script of the caller's | a Volunteer's Mac | the lab itself | any | -
+a Mesa job | a Lab-owned Mac | Admin | free | 200
+a Mesa job | a Lab-owned Mac | Admin | own Lease | 200
+a Mesa job | a Lab-owned Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a Mesa job | a Lab-owned Mac | Maintainer | free | 200
+a Mesa job | a Lab-owned Mac | Maintainer | own Lease | 200
+a Mesa job | a Lab-owned Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a Mesa job | a Lab-owned Mac | M team member | free | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC`
+a Mesa job | a Lab-owned Mac | M team member | own Lease | 200
+a Mesa job | a Lab-owned Mac | M team member | another's Lease | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC` (it is leased by joshua until 13:00:00)
+a Mesa job | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a Mesa job | a Lab-owned Mac | the lab itself | any | -
+a Mesa job | a Volunteer's Mac | Admin | free | 200
+a Mesa job | a Volunteer's Mac | Admin | own Lease | 200
+a Mesa job | a Volunteer's Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a Mesa job | a Volunteer's Mac | Maintainer | free | 200
+a Mesa job | a Volunteer's Mac | Maintainer | own Lease | 200
+a Mesa job | a Volunteer's Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a Mesa job | a Volunteer's Mac | M team member | free | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC`
+a Mesa job | a Volunteer's Mac | M team member | own Lease | 200
+a Mesa job | a Volunteer's Mac | M team member | another's Lease | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC` (it is leased by joshua until 13:00:00)
+a Mesa job | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a Mesa job | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a Mesa job | a Volunteer's Mac | the lab itself | any | -
+an Installed run | a Lab-owned Mac | Admin | free | 409 an Installed run on MAC needs your own Lease on it, a Maintainer's too: `lab lease MAC`
+an Installed run | a Lab-owned Mac | Admin | own Lease | 409 MAC runs lab-agent (unknown); installed jobs need 0.8.0 or later
+an Installed run | a Lab-owned Mac | Admin | another's Lease | 409 an Installed run on MAC needs your own Lease on it, a Maintainer's too: `lab lease MAC`
+an Installed run | a Lab-owned Mac | Maintainer | free | 409 an Installed run on MAC needs your own Lease on it, a Maintainer's too: `lab lease MAC`
+an Installed run | a Lab-owned Mac | Maintainer | own Lease | 409 MAC runs lab-agent (unknown); installed jobs need 0.8.0 or later
+an Installed run | a Lab-owned Mac | Maintainer | another's Lease | 409 an Installed run on MAC needs your own Lease on it, a Maintainer's too: `lab lease MAC`
+an Installed run | a Lab-owned Mac | M team member | free | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC`
+an Installed run | a Lab-owned Mac | M team member | own Lease | 409 MAC runs lab-agent (unknown); installed jobs need 0.8.0 or later
+an Installed run | a Lab-owned Mac | M team member | another's Lease | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC` (it is leased by joshua until 13:00:00)
+an Installed run | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+an Installed run | a Lab-owned Mac | the lab itself | free | 409 MAC must be leased by the job's holder ("joshua") for an installed job
+an Installed run | a Lab-owned Mac | the lab itself | own Lease | -
+an Installed run | a Lab-owned Mac | the lab itself | another's Lease | 409 MAC runs lab-agent (unknown); installed jobs need 0.8.0 or later
+an Installed run | a Volunteer's Mac | Admin | any | 403 an Installed run is refused on MAC: it is a Volunteer's Mac, and until Rollback exists the lab runs no Installed run, freezes no installer entry and promotes nothing on a Volunteer's Mac
+an Installed run | a Volunteer's Mac | Maintainer | any | 403 an Installed run is refused on MAC: it is a Volunteer's Mac, and until Rollback exists the lab runs no Installed run, freezes no installer entry and promotes nothing on a Volunteer's Mac
+an Installed run | a Volunteer's Mac | M team member | free | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC`
+an Installed run | a Volunteer's Mac | M team member | own Lease | 403 an Installed run is refused on MAC: it is a Volunteer's Mac, and until Rollback exists the lab runs no Installed run, freezes no installer entry and promotes nothing on a Volunteer's Mac
+an Installed run | a Volunteer's Mac | M team member | another's Lease | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC` (it is leased by joshua until 13:00:00)
+an Installed run | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this is for the M team and Maintainers
+an Installed run | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+an Installed run | a Volunteer's Mac | the lab itself | any | 403 an Installed run is refused on MAC: it is a Volunteer's Mac, and until Rollback exists the lab runs no Installed run, freezes no installer entry and promotes nothing on a Volunteer's Mac
+a Crash test | a Lab-owned Mac | Admin | free | 200
+a Crash test | a Lab-owned Mac | Admin | own Lease | 200
+a Crash test | a Lab-owned Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a Crash test | a Lab-owned Mac | Maintainer | free | 200
+a Crash test | a Lab-owned Mac | Maintainer | own Lease | 200
+a Crash test | a Lab-owned Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a Crash test | a Lab-owned Mac | M team member | free | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC`
+a Crash test | a Lab-owned Mac | M team member | own Lease | 200
+a Crash test | a Lab-owned Mac | M team member | another's Lease | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC` (it is leased by joshua until 13:00:00)
+a Crash test | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a Crash test | a Lab-owned Mac | the lab itself | any | -
+a Crash test | a Volunteer's Mac | Admin | free | 200
+a Crash test | a Volunteer's Mac | Admin | own Lease | 200
+a Crash test | a Volunteer's Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a Crash test | a Volunteer's Mac | Maintainer | free | 200
+a Crash test | a Volunteer's Mac | Maintainer | own Lease | 200
+a Crash test | a Volunteer's Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a Crash test | a Volunteer's Mac | M team member | free | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC`
+a Crash test | a Volunteer's Mac | M team member | own Lease | 200
+a Crash test | a Volunteer's Mac | M team member | another's Lease | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC` (it is leased by joshua until 13:00:00)
+a Crash test | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a Crash test | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a Crash test | a Volunteer's Mac | the lab itself | any | -
+a baseline | a Lab-owned Mac | Admin | free | 200
+a baseline | a Lab-owned Mac | Admin | own Lease | 200
+a baseline | a Lab-owned Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a baseline | a Lab-owned Mac | Maintainer | free | 200
+a baseline | a Lab-owned Mac | Maintainer | own Lease | 200
+a baseline | a Lab-owned Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a baseline | a Lab-owned Mac | M team member | free | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC`
+a baseline | a Lab-owned Mac | M team member | own Lease | 403 a baseline is a Maintainer's to run
+a baseline | a Lab-owned Mac | M team member | another's Lease | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC` (it is leased by joshua until 13:00:00)
+a baseline | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a baseline | a Lab-owned Mac | the lab itself | any | -
+a baseline | a Volunteer's Mac | Admin | free | 200
+a baseline | a Volunteer's Mac | Admin | own Lease | 200
+a baseline | a Volunteer's Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a baseline | a Volunteer's Mac | Maintainer | free | 200
+a baseline | a Volunteer's Mac | Maintainer | own Lease | 200
+a baseline | a Volunteer's Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a baseline | a Volunteer's Mac | M team member | free | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC`
+a baseline | a Volunteer's Mac | M team member | own Lease | 403 a baseline is a Maintainer's to run
+a baseline | a Volunteer's Mac | M team member | another's Lease | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC` (it is leased by joshua until 13:00:00)
+a baseline | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a baseline | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a baseline | a Volunteer's Mac | the lab itself | any | -
+a job that sets the Mac's recovery policy | a Lab-owned Mac | Admin | free | 200
+a job that sets the Mac's recovery policy | a Lab-owned Mac | Admin | own Lease | 200
+a job that sets the Mac's recovery policy | a Lab-owned Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a job that sets the Mac's recovery policy | a Lab-owned Mac | Maintainer | free | 200
+a job that sets the Mac's recovery policy | a Lab-owned Mac | Maintainer | own Lease | 200
+a job that sets the Mac's recovery policy | a Lab-owned Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a job that sets the Mac's recovery policy | a Lab-owned Mac | M team member | free | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC`
+a job that sets the Mac's recovery policy | a Lab-owned Mac | M team member | own Lease | 403 a Mac's recovery policy is a Maintainer's to set: leave recovery_mode out
+a job that sets the Mac's recovery policy | a Lab-owned Mac | M team member | another's Lease | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC` (it is leased by joshua until 13:00:00)
+a job that sets the Mac's recovery policy | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a job that sets the Mac's recovery policy | a Lab-owned Mac | the lab itself | any | -
+a job that sets the Mac's recovery policy | a Volunteer's Mac | Admin | free | 200
+a job that sets the Mac's recovery policy | a Volunteer's Mac | Admin | own Lease | 200
+a job that sets the Mac's recovery policy | a Volunteer's Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a job that sets the Mac's recovery policy | a Volunteer's Mac | Maintainer | free | 200
+a job that sets the Mac's recovery policy | a Volunteer's Mac | Maintainer | own Lease | 200
+a job that sets the Mac's recovery policy | a Volunteer's Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a job that sets the Mac's recovery policy | a Volunteer's Mac | M team member | free | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC`
+a job that sets the Mac's recovery policy | a Volunteer's Mac | M team member | own Lease | 403 a Mac's recovery policy is a Maintainer's to set: leave recovery_mode out
+a job that sets the Mac's recovery policy | a Volunteer's Mac | M team member | another's Lease | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC` (it is leased by joshua until 13:00:00)
+a job that sets the Mac's recovery policy | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a job that sets the Mac's recovery policy | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a job that sets the Mac's recovery policy | a Volunteer's Mac | the lab itself | any | -
+a job the lab took for them earlier, as it starts | a Lab-owned Mac | Admin | free | it has the Mac once the Mac is ready
+a job the lab took for them earlier, as it starts | a Lab-owned Mac | Admin | own Lease | it has the Mac once the Mac is ready
+a job the lab took for them earlier, as it starts | a Lab-owned Mac | Admin | another's Lease | set aside: MAC is leased by joshua until 13:00:00; waiting for the lease to end
+a job the lab took for them earlier, as it starts | a Lab-owned Mac | Maintainer | free | it has the Mac once the Mac is ready
+a job the lab took for them earlier, as it starts | a Lab-owned Mac | Maintainer | own Lease | it has the Mac once the Mac is ready
+a job the lab took for them earlier, as it starts | a Lab-owned Mac | Maintainer | another's Lease | set aside: MAC is leased by joshua until 13:00:00; waiting for the lease to end
+a job the lab took for them earlier, as it starts | a Lab-owned Mac | M team member | free | not run: @grace holds no Lease on MAC any more
+a job the lab took for them earlier, as it starts | a Lab-owned Mac | M team member | own Lease | it has the Mac once the Mac is ready
+a job the lab took for them earlier, as it starts | a Lab-owned Mac | M team member | another's Lease | not run: @grace holds no Lease on MAC any more
+a job the lab took for them earlier, as it starts | a Lab-owned Mac | another Volunteer | any | not run: @vera holds no Lease on MAC any more
+a job the lab took for them earlier, as it starts | a Lab-owned Mac | the lab itself | free | it has the Mac once the Mac is ready
+a job the lab took for them earlier, as it starts | a Lab-owned Mac | the lab itself | own Lease | -
+a job the lab took for them earlier, as it starts | a Lab-owned Mac | the lab itself | another's Lease | set aside: MAC is leased by joshua until 13:00:00; waiting for the lease to end
+a job the lab took for them earlier, as it starts | a Volunteer's Mac | Admin | free | it has the Mac once the Mac is ready
+a job the lab took for them earlier, as it starts | a Volunteer's Mac | Admin | own Lease | it has the Mac once the Mac is ready
+a job the lab took for them earlier, as it starts | a Volunteer's Mac | Admin | another's Lease | set aside: MAC is leased by joshua until 13:00:00; waiting for the lease to end
+a job the lab took for them earlier, as it starts | a Volunteer's Mac | Maintainer | free | it has the Mac once the Mac is ready
+a job the lab took for them earlier, as it starts | a Volunteer's Mac | Maintainer | own Lease | it has the Mac once the Mac is ready
+a job the lab took for them earlier, as it starts | a Volunteer's Mac | Maintainer | another's Lease | set aside: MAC is leased by joshua until 13:00:00; waiting for the lease to end
+a job the lab took for them earlier, as it starts | a Volunteer's Mac | M team member | free | not run: @grace holds no Lease on MAC any more
+a job the lab took for them earlier, as it starts | a Volunteer's Mac | M team member | own Lease | it has the Mac once the Mac is ready
+a job the lab took for them earlier, as it starts | a Volunteer's Mac | M team member | another's Lease | not run: @grace holds no Lease on MAC any more
+a job the lab took for them earlier, as it starts | a Volunteer's Mac | the Mac's Volunteer | any | not run: @linus holds no Lease on MAC any more
+a job the lab took for them earlier, as it starts | a Volunteer's Mac | another Volunteer | any | not run: @vera holds no Lease on MAC any more
+a job the lab took for them earlier, as it starts | a Volunteer's Mac | the lab itself | free | it has the Mac once the Mac is ready
+a job the lab took for them earlier, as it starts | a Volunteer's Mac | the lab itself | own Lease | -
+a job the lab took for them earlier, as it starts | a Volunteer's Mac | the lab itself | another's Lease | set aside: MAC is leased by joshua until 13:00:00; waiting for the lease to end
+a retry of their own job | a Lab-owned Mac | Admin | free | 200
+a retry of their own job | a Lab-owned Mac | Admin | own Lease | 200
+a retry of their own job | a Lab-owned Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a retry of their own job | a Lab-owned Mac | Maintainer | free | 200
+a retry of their own job | a Lab-owned Mac | Maintainer | own Lease | 200
+a retry of their own job | a Lab-owned Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a retry of their own job | a Lab-owned Mac | M team member | free | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC`
+a retry of their own job | a Lab-owned Mac | M team member | own Lease | 200
+a retry of their own job | a Lab-owned Mac | M team member | another's Lease | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC` (it is leased by joshua until 13:00:00)
+a retry of their own job | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a retry of their own job | a Lab-owned Mac | the lab itself | any | -
+a retry of their own job | a Volunteer's Mac | Admin | free | 200
+a retry of their own job | a Volunteer's Mac | Admin | own Lease | 200
+a retry of their own job | a Volunteer's Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a retry of their own job | a Volunteer's Mac | Maintainer | free | 200
+a retry of their own job | a Volunteer's Mac | Maintainer | own Lease | 200
+a retry of their own job | a Volunteer's Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a retry of their own job | a Volunteer's Mac | M team member | free | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC`
+a retry of their own job | a Volunteer's Mac | M team member | own Lease | 200
+a retry of their own job | a Volunteer's Mac | M team member | another's Lease | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC` (it is leased by joshua until 13:00:00)
+a retry of their own job | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a retry of their own job | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a retry of their own job | a Volunteer's Mac | the lab itself | any | -
+a retry of another person's job | a Lab-owned Mac | Admin | free | 200
+a retry of another person's job | a Lab-owned Mac | Admin | own Lease | 200
+a retry of another person's job | a Lab-owned Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a retry of another person's job | a Lab-owned Mac | Maintainer | free | 200
+a retry of another person's job | a Lab-owned Mac | Maintainer | own Lease | 200
+a retry of another person's job | a Lab-owned Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a retry of another person's job | a Lab-owned Mac | M team member | free | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC`
+a retry of another person's job | a Lab-owned Mac | M team member | own Lease | 200
+a retry of another person's job | a Lab-owned Mac | M team member | another's Lease | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC` (it is leased by joshua until 13:00:00)
+a retry of another person's job | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a retry of another person's job | a Lab-owned Mac | the lab itself | any | -
+a retry of another person's job | a Volunteer's Mac | Admin | free | 200
+a retry of another person's job | a Volunteer's Mac | Admin | own Lease | 200
+a retry of another person's job | a Volunteer's Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a retry of another person's job | a Volunteer's Mac | Maintainer | free | 200
+a retry of another person's job | a Volunteer's Mac | Maintainer | own Lease | 200
+a retry of another person's job | a Volunteer's Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a retry of another person's job | a Volunteer's Mac | M team member | free | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC`
+a retry of another person's job | a Volunteer's Mac | M team member | own Lease | 200
+a retry of another person's job | a Volunteer's Mac | M team member | another's Lease | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC` (it is leased by joshua until 13:00:00)
+a retry of another person's job | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a retry of another person's job | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a retry of another person's job | a Volunteer's Mac | the lab itself | any | -
+the boot flow | a Lab-owned Mac | Admin | free | 303 to /jobs/JOB
+the boot flow | a Lab-owned Mac | Admin | own Lease | 303 to /jobs/JOB
+the boot flow | a Lab-owned Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+the boot flow | a Lab-owned Mac | Maintainer | free | 303 to /jobs/JOB
+the boot flow | a Lab-owned Mac | Maintainer | own Lease | 303 to /jobs/JOB
+the boot flow | a Lab-owned Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+the boot flow | a Lab-owned Mac | M team member | free | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC`
+the boot flow | a Lab-owned Mac | M team member | own Lease | 303 to /jobs/JOB
+the boot flow | a Lab-owned Mac | M team member | another's Lease | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC` (it is leased by joshua until 13:00:00)
+the boot flow | a Lab-owned Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the boot flow | a Lab-owned Mac | the lab itself | any | -
+the boot flow | a Volunteer's Mac | Admin | free | 303 to /jobs/JOB
+the boot flow | a Volunteer's Mac | Admin | own Lease | 303 to /jobs/JOB
+the boot flow | a Volunteer's Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+the boot flow | a Volunteer's Mac | Maintainer | free | 303 to /jobs/JOB
+the boot flow | a Volunteer's Mac | Maintainer | own Lease | 303 to /jobs/JOB
+the boot flow | a Volunteer's Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+the boot flow | a Volunteer's Mac | M team member | free | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC`
+the boot flow | a Volunteer's Mac | M team member | own Lease | 303 to /jobs/JOB
+the boot flow | a Volunteer's Mac | M team member | another's Lease | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC` (it is leased by joshua until 13:00:00)
+the boot flow | a Volunteer's Mac | the Mac's Volunteer | any | 404 Not found · Omarchy Mac Lab
+the boot flow | a Volunteer's Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the boot flow | a Volunteer's Mac | the lab itself | any | -
+the boot flow's form | a Lab-owned Mac | Admin | any | 200 offering: Boot it, Crash test
+the boot flow's form | a Lab-owned Mac | Maintainer | any | 200 offering: Boot it, Crash test
+the boot flow's form | a Lab-owned Mac | M team member | free | 200 offering:
+the boot flow's form | a Lab-owned Mac | M team member | own Lease | 200 offering: Boot it
+the boot flow's form | a Lab-owned Mac | M team member | another's Lease | 200 offering:
+the boot flow's form | a Lab-owned Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the boot flow's form | a Lab-owned Mac | the lab itself | any | -
+the boot flow's form | a Volunteer's Mac | Admin | any | 200 offering: Boot it, Crash test
+the boot flow's form | a Volunteer's Mac | Maintainer | any | 200 offering: Boot it, Crash test
+the boot flow's form | a Volunteer's Mac | M team member | free | 200 offering:
+the boot flow's form | a Volunteer's Mac | M team member | own Lease | 200 offering: Boot it
+the boot flow's form | a Volunteer's Mac | M team member | another's Lease | 200 offering:
+the boot flow's form | a Volunteer's Mac | the Mac's Volunteer | any | 404 Not found · Omarchy Mac Lab
+the boot flow's form | a Volunteer's Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the boot flow's form | a Volunteer's Mac | the lab itself | any | -
+the boot flow's Crash test | a Lab-owned Mac | Admin | free | 303 to /jobs/JOB
+the boot flow's Crash test | a Lab-owned Mac | Admin | own Lease | 303 to /jobs/JOB
+the boot flow's Crash test | a Lab-owned Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+the boot flow's Crash test | a Lab-owned Mac | Maintainer | free | 303 to /jobs/JOB
+the boot flow's Crash test | a Lab-owned Mac | Maintainer | own Lease | 303 to /jobs/JOB
+the boot flow's Crash test | a Lab-owned Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+the boot flow's Crash test | a Lab-owned Mac | M team member | any | 403 a Crash test is a Maintainer's
+the boot flow's Crash test | a Lab-owned Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the boot flow's Crash test | a Lab-owned Mac | the lab itself | any | -
+the boot flow's Crash test | a Volunteer's Mac | Admin | free | 303 to /jobs/JOB
+the boot flow's Crash test | a Volunteer's Mac | Admin | own Lease | 303 to /jobs/JOB
+the boot flow's Crash test | a Volunteer's Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+the boot flow's Crash test | a Volunteer's Mac | Maintainer | free | 303 to /jobs/JOB
+the boot flow's Crash test | a Volunteer's Mac | Maintainer | own Lease | 303 to /jobs/JOB
+the boot flow's Crash test | a Volunteer's Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+the boot flow's Crash test | a Volunteer's Mac | M team member | any | 403 a Crash test is a Maintainer's
+the boot flow's Crash test | a Volunteer's Mac | the Mac's Volunteer | any | 404 Not found · Omarchy Mac Lab
+the boot flow's Crash test | a Volunteer's Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the boot flow's Crash test | a Volunteer's Mac | the lab itself | any | -
+a Hard reset | a Lab-owned Mac | Admin | free | 503 no Hard reset was sent: labd was given no Out-of-band controller
+a Hard reset | a Lab-owned Mac | Admin | own Lease | 503 no Hard reset was sent: labd was given no Out-of-band controller
+a Hard reset | a Lab-owned Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a Hard reset | a Lab-owned Mac | Maintainer | free | 503 no Hard reset was sent: labd was given no Out-of-band controller
+a Hard reset | a Lab-owned Mac | Maintainer | own Lease | 503 no Hard reset was sent: labd was given no Out-of-band controller
+a Hard reset | a Lab-owned Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a Hard reset | a Lab-owned Mac | M team member | free | 403 @grace needs their own Lease on MAC for a reset: `lab lease MAC`
+a Hard reset | a Lab-owned Mac | M team member | own Lease | 503 no Hard reset was sent: labd was given no Out-of-band controller
+a Hard reset | a Lab-owned Mac | M team member | another's Lease | 403 @grace needs their own Lease on MAC for a reset: `lab lease MAC` (it is leased by joshua until 13:00:00)
+a Hard reset | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a Hard reset | a Lab-owned Mac | the lab itself | free | goes out
+a Hard reset | a Lab-owned Mac | the lab itself | own Lease | -
+a Hard reset | a Lab-owned Mac | the lab itself | another's Lease | held back
+a Hard reset | a Volunteer's Mac | Admin | free | 403 no Hard reset was sent: MAC is a Volunteer's Mac, and the lab never sends a Volunteer's Mac a Hard reset: it recovers by network means and its own watchdog, then its Volunteer is asked
+a Hard reset | a Volunteer's Mac | Admin | own Lease | 403 no Hard reset was sent: MAC is a Volunteer's Mac, and the lab never sends a Volunteer's Mac a Hard reset: it recovers by network means and its own watchdog, then its Volunteer is asked
+a Hard reset | a Volunteer's Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a Hard reset | a Volunteer's Mac | Maintainer | free | 403 no Hard reset was sent: MAC is a Volunteer's Mac, and the lab never sends a Volunteer's Mac a Hard reset: it recovers by network means and its own watchdog, then its Volunteer is asked
+a Hard reset | a Volunteer's Mac | Maintainer | own Lease | 403 no Hard reset was sent: MAC is a Volunteer's Mac, and the lab never sends a Volunteer's Mac a Hard reset: it recovers by network means and its own watchdog, then its Volunteer is asked
+a Hard reset | a Volunteer's Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a Hard reset | a Volunteer's Mac | M team member | free | 403 @grace needs their own Lease on MAC for a reset: `lab lease MAC`
+a Hard reset | a Volunteer's Mac | M team member | own Lease | 403 no Hard reset was sent: MAC is a Volunteer's Mac, and the lab never sends a Volunteer's Mac a Hard reset: it recovers by network means and its own watchdog, then its Volunteer is asked
+a Hard reset | a Volunteer's Mac | M team member | another's Lease | 403 @grace needs their own Lease on MAC for a reset: `lab lease MAC` (it is leased by joshua until 13:00:00)
+a Hard reset | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a Hard reset | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a Hard reset | a Volunteer's Mac | the lab itself | free | goes out
+a Hard reset | a Volunteer's Mac | the lab itself | own Lease | -
+a Hard reset | a Volunteer's Mac | the lab itself | another's Lease | held back
+a Hard reset on the Mac's page | a Lab-owned Mac | Admin | free | 503 no Hard reset was sent: labd was given no Out-of-band controller
+a Hard reset on the Mac's page | a Lab-owned Mac | Admin | own Lease | 503 no Hard reset was sent: labd was given no Out-of-band controller
+a Hard reset on the Mac's page | a Lab-owned Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a Hard reset on the Mac's page | a Lab-owned Mac | Maintainer | free | 503 no Hard reset was sent: labd was given no Out-of-band controller
+a Hard reset on the Mac's page | a Lab-owned Mac | Maintainer | own Lease | 503 no Hard reset was sent: labd was given no Out-of-band controller
+a Hard reset on the Mac's page | a Lab-owned Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a Hard reset on the Mac's page | a Lab-owned Mac | M team member | free | 403 @grace needs their own Lease on MAC for a reset: `lab lease MAC`
+a Hard reset on the Mac's page | a Lab-owned Mac | M team member | own Lease | 503 no Hard reset was sent: labd was given no Out-of-band controller
+a Hard reset on the Mac's page | a Lab-owned Mac | M team member | another's Lease | 403 @grace needs their own Lease on MAC for a reset: `lab lease MAC` (it is leased by joshua until 13:00:00)
+a Hard reset on the Mac's page | a Lab-owned Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+a Hard reset on the Mac's page | a Lab-owned Mac | the lab itself | any | -
+a Hard reset on the Mac's page | a Volunteer's Mac | Admin | free | 403 no Hard reset was sent: MAC is a Volunteer's Mac, and the lab never sends a Volunteer's Mac a Hard reset: it recovers by network means and its own watchdog, then its Volunteer is asked
+a Hard reset on the Mac's page | a Volunteer's Mac | Admin | own Lease | 403 no Hard reset was sent: MAC is a Volunteer's Mac, and the lab never sends a Volunteer's Mac a Hard reset: it recovers by network means and its own watchdog, then its Volunteer is asked
+a Hard reset on the Mac's page | a Volunteer's Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a Hard reset on the Mac's page | a Volunteer's Mac | Maintainer | free | 403 no Hard reset was sent: MAC is a Volunteer's Mac, and the lab never sends a Volunteer's Mac a Hard reset: it recovers by network means and its own watchdog, then its Volunteer is asked
+a Hard reset on the Mac's page | a Volunteer's Mac | Maintainer | own Lease | 403 no Hard reset was sent: MAC is a Volunteer's Mac, and the lab never sends a Volunteer's Mac a Hard reset: it recovers by network means and its own watchdog, then its Volunteer is asked
+a Hard reset on the Mac's page | a Volunteer's Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a Hard reset on the Mac's page | a Volunteer's Mac | M team member | free | 403 @grace needs their own Lease on MAC for a reset: `lab lease MAC`
+a Hard reset on the Mac's page | a Volunteer's Mac | M team member | own Lease | 403 no Hard reset was sent: MAC is a Volunteer's Mac, and the lab never sends a Volunteer's Mac a Hard reset: it recovers by network means and its own watchdog, then its Volunteer is asked
+a Hard reset on the Mac's page | a Volunteer's Mac | M team member | another's Lease | 403 @grace needs their own Lease on MAC for a reset: `lab lease MAC` (it is leased by joshua until 13:00:00)
+a Hard reset on the Mac's page | a Volunteer's Mac | the Mac's Volunteer | any | 404 Not found · Omarchy Mac Lab
+a Hard reset on the Mac's page | a Volunteer's Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+a Hard reset on the Mac's page | a Volunteer's Mac | the lab itself | any | -
+a Proving reset | a Lab-owned Mac | Admin | free | 200
+a Proving reset | a Lab-owned Mac | Admin | own Lease | 200
+a Proving reset | a Lab-owned Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a Proving reset | a Lab-owned Mac | Maintainer | free | 200
+a Proving reset | a Lab-owned Mac | Maintainer | own Lease | 200
+a Proving reset | a Lab-owned Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a Proving reset | a Lab-owned Mac | M team member | any | 403 a Proving reset is a Maintainer's: it is aimed at a port, not at a Mac
+a Proving reset | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a Proving reset | a Lab-owned Mac | the lab itself | any | -
+a Proving reset | a Volunteer's Mac | Admin | free | 200
+a Proving reset | a Volunteer's Mac | Admin | own Lease | 200
+a Proving reset | a Volunteer's Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a Proving reset | a Volunteer's Mac | Maintainer | free | 200
+a Proving reset | a Volunteer's Mac | Maintainer | own Lease | 200
+a Proving reset | a Volunteer's Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a Proving reset | a Volunteer's Mac | M team member | any | 403 a Proving reset is a Maintainer's: it is aimed at a port, not at a Mac
+a Proving reset | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a Proving reset | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a Proving reset | a Volunteer's Mac | the lab itself | any | -
+Promotion | a Lab-owned Mac | Admin | any | 400 job JOB is not an installed job of release 9.9
+Promotion | a Lab-owned Mac | Maintainer | any | 400 job JOB is not an installed job of release 9.9
+Promotion | a Lab-owned Mac | M team member | any | 403 @grace is an M team member; this needs a Maintainer
+Promotion | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this needs a Maintainer
+Promotion | a Lab-owned Mac | the lab itself | any | -
+Promotion | a Volunteer's Mac | Admin | any | 403 a Promotion is refused on MAC: it is a Volunteer's Mac, and until Rollback exists the lab runs no Installed run, freezes no installer entry and promotes nothing on a Volunteer's Mac
+Promotion | a Volunteer's Mac | Maintainer | any | 403 a Promotion is refused on MAC: it is a Volunteer's Mac, and until Rollback exists the lab runs no Installed run, freezes no installer entry and promotes nothing on a Volunteer's Mac
+Promotion | a Volunteer's Mac | M team member | any | 403 @grace is an M team member; this needs a Maintainer
+Promotion | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this needs a Maintainer
+Promotion | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this needs a Maintainer
+Promotion | a Volunteer's Mac | the lab itself | any | -
+Promotion on the Releases page | a Lab-owned Mac | Admin | any | 404 Not found · Omarchy Mac Lab
+Promotion on the Releases page | a Lab-owned Mac | Maintainer | any | 404 Not found · Omarchy Mac Lab
+Promotion on the Releases page | a Lab-owned Mac | M team member | any | 404 Not found · Omarchy Mac Lab
+Promotion on the Releases page | a Lab-owned Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+Promotion on the Releases page | a Lab-owned Mac | the lab itself | any | -
+Promotion on the Releases page | a Volunteer's Mac | Admin | any | 404 Not found · Omarchy Mac Lab
+Promotion on the Releases page | a Volunteer's Mac | Maintainer | any | 404 Not found · Omarchy Mac Lab
+Promotion on the Releases page | a Volunteer's Mac | M team member | any | 404 Not found · Omarchy Mac Lab
+Promotion on the Releases page | a Volunteer's Mac | the Mac's Volunteer | any | 404 Not found · Omarchy Mac Lab
+Promotion on the Releases page | a Volunteer's Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+Promotion on the Releases page | a Volunteer's Mac | the lab itself | any | -
+lab sign-in | a Lab-owned Mac | Admin | any | 409 MAC is offline, so it can't be signed in. Nothing was changed.
+lab sign-in | a Lab-owned Mac | Maintainer | any | 409 MAC is offline, so it can't be signed in. Nothing was changed.
+lab sign-in | a Lab-owned Mac | M team member | any | 403 MAC is a Lab-owned Mac: only a Maintainer signs it in.
+lab sign-in | a Lab-owned Mac | another Volunteer | any | 404 no device "MAC"
+lab sign-in | a Lab-owned Mac | the lab itself | any | -
+lab sign-in | a Volunteer's Mac | Admin | any | 403 MAC is a Volunteer's Mac: only its Volunteer signs it in.
+lab sign-in | a Volunteer's Mac | Maintainer | any | 403 MAC is a Volunteer's Mac: only its Volunteer signs it in.
+lab sign-in | a Volunteer's Mac | M team member | any | 403 MAC is a Volunteer's Mac: only its Volunteer signs it in.
+lab sign-in | a Volunteer's Mac | the Mac's Volunteer | any | 409 MAC is offline, so it can't be signed in. Nothing was changed.
+lab sign-in | a Volunteer's Mac | another Volunteer | any | 404 no device "MAC"
+lab sign-in | a Volunteer's Mac | the lab itself | any | -
+a screenshot | a Lab-owned Mac | Admin | any | 409 MAC is not responding
+a screenshot | a Lab-owned Mac | Maintainer | any | 409 MAC is not responding
+a screenshot | a Lab-owned Mac | M team member | free | 409 an M team member needs their own Lease on MAC for its screen or live journal: `lab lease MAC`
+a screenshot | a Lab-owned Mac | M team member | own Lease | 409 MAC is not responding
+a screenshot | a Lab-owned Mac | M team member | another's Lease | 409 an M team member needs their own Lease on MAC for its screen or live journal: `lab lease MAC`
+a screenshot | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a screenshot | a Lab-owned Mac | the lab itself | any | -
+a screenshot | a Volunteer's Mac | Admin | free | 409 MAC is a Volunteer's Mac: at any Access level its screen and live journal are shown only while a job or lease holds it inside its Availability window
+a screenshot | a Volunteer's Mac | Admin | own Lease | 409 MAC is not responding
+a screenshot | a Volunteer's Mac | Admin | another's Lease | 409 MAC is not responding
+a screenshot | a Volunteer's Mac | Maintainer | free | 409 MAC is a Volunteer's Mac: at any Access level its screen and live journal are shown only while a job or lease holds it inside its Availability window
+a screenshot | a Volunteer's Mac | Maintainer | own Lease | 409 MAC is not responding
+a screenshot | a Volunteer's Mac | Maintainer | another's Lease | 409 MAC is not responding
+a screenshot | a Volunteer's Mac | M team member | free | 409 an M team member needs their own Lease on MAC for its screen or live journal: `lab lease MAC`
+a screenshot | a Volunteer's Mac | M team member | own Lease | 409 MAC is not responding
+a screenshot | a Volunteer's Mac | M team member | another's Lease | 409 an M team member needs their own Lease on MAC for its screen or live journal: `lab lease MAC`
+a screenshot | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a screenshot | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a screenshot | a Volunteer's Mac | the lab itself | any | -
+the journal | a Lab-owned Mac | Admin | any | 409 MAC is offline, so its live logs can't be read. Job logs are still available.
+the journal | a Lab-owned Mac | Maintainer | any | 409 MAC is offline, so its live logs can't be read. Job logs are still available.
+the journal | a Lab-owned Mac | M team member | free | 409 an M team member needs their own Lease on MAC for its screen or live journal: `lab lease MAC`
+the journal | a Lab-owned Mac | M team member | own Lease | 409 MAC is offline, so its live logs can't be read. Job logs are still available.
+the journal | a Lab-owned Mac | M team member | another's Lease | 409 an M team member needs their own Lease on MAC for its screen or live journal: `lab lease MAC`
+the journal | a Lab-owned Mac | another Volunteer | any | 404 no device "MAC"
+the journal | a Lab-owned Mac | the lab itself | any | -
+the journal | a Volunteer's Mac | Admin | free | 409 MAC is a Volunteer's Mac: at any Access level its screen and live journal are shown only while a job or lease holds it inside its Availability window
+the journal | a Volunteer's Mac | Admin | own Lease | 409 MAC is offline, so its live logs can't be read. Job logs are still available.
+the journal | a Volunteer's Mac | Admin | another's Lease | 409 MAC is offline, so its live logs can't be read. Job logs are still available.
+the journal | a Volunteer's Mac | Maintainer | free | 409 MAC is a Volunteer's Mac: at any Access level its screen and live journal are shown only while a job or lease holds it inside its Availability window
+the journal | a Volunteer's Mac | Maintainer | own Lease | 409 MAC is offline, so its live logs can't be read. Job logs are still available.
+the journal | a Volunteer's Mac | Maintainer | another's Lease | 409 MAC is offline, so its live logs can't be read. Job logs are still available.
+the journal | a Volunteer's Mac | M team member | free | 409 an M team member needs their own Lease on MAC for its screen or live journal: `lab lease MAC`
+the journal | a Volunteer's Mac | M team member | own Lease | 409 MAC is offline, so its live logs can't be read. Job logs are still available.
+the journal | a Volunteer's Mac | M team member | another's Lease | 409 an M team member needs their own Lease on MAC for its screen or live journal: `lab lease MAC`
+the journal | a Volunteer's Mac | the Mac's Volunteer | free | 409 MAC is a Volunteer's Mac: at any Access level its screen and live journal are shown only while a job or lease holds it inside its Availability window
+the journal | a Volunteer's Mac | the Mac's Volunteer | own Lease | -
+the journal | a Volunteer's Mac | the Mac's Volunteer | another's Lease | 409 MAC is offline, so its live logs can't be read. Job logs are still available.
+the journal | a Volunteer's Mac | another Volunteer | any | 404 no device "MAC"
+the journal | a Volunteer's Mac | the lab itself | any | -
+freeze-entry | a Lab-owned Mac | Admin | free | 409 freeze-entry on MAC needs your own Lease on it, a Maintainer's too: `lab lease MAC`
+freeze-entry | a Lab-owned Mac | Admin | own Lease | 409 release 9.9 has no frozen expected manifest: open DATA/frozen/9.9/PINS.expected: no such file or directory
+freeze-entry | a Lab-owned Mac | Admin | another's Lease | 409 freeze-entry on MAC needs your own Lease on it, a Maintainer's too: `lab lease MAC`
+freeze-entry | a Lab-owned Mac | Maintainer | free | 409 freeze-entry on MAC needs your own Lease on it, a Maintainer's too: `lab lease MAC`
+freeze-entry | a Lab-owned Mac | Maintainer | own Lease | 409 release 9.9 has no frozen expected manifest: open DATA/frozen/9.9/PINS.expected: no such file or directory
+freeze-entry | a Lab-owned Mac | Maintainer | another's Lease | 409 freeze-entry on MAC needs your own Lease on it, a Maintainer's too: `lab lease MAC`
+freeze-entry | a Lab-owned Mac | M team member | free | 409 freeze-entry on MAC needs your own Lease on it, a Maintainer's too: `lab lease MAC`
+freeze-entry | a Lab-owned Mac | M team member | own Lease | 409 release 9.9 has no frozen expected manifest: open DATA/frozen/9.9/PINS.expected: no such file or directory
+freeze-entry | a Lab-owned Mac | M team member | another's Lease | 409 freeze-entry on MAC needs your own Lease on it, a Maintainer's too: `lab lease MAC`
+freeze-entry | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+freeze-entry | a Lab-owned Mac | the lab itself | any | -
+freeze-entry | a Volunteer's Mac | Admin | any | 403 freeze-entry is refused on MAC: it is a Volunteer's Mac, and until Rollback exists the lab runs no Installed run, freezes no installer entry and promotes nothing on a Volunteer's Mac
+freeze-entry | a Volunteer's Mac | Maintainer | any | 403 freeze-entry is refused on MAC: it is a Volunteer's Mac, and until Rollback exists the lab runs no Installed run, freezes no installer entry and promotes nothing on a Volunteer's Mac
+freeze-entry | a Volunteer's Mac | M team member | any | 403 freeze-entry is refused on MAC: it is a Volunteer's Mac, and until Rollback exists the lab runs no Installed run, freezes no installer entry and promotes nothing on a Volunteer's Mac
+freeze-entry | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this is for the M team and Maintainers
+freeze-entry | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+freeze-entry | a Volunteer's Mac | the lab itself | any | -
+recovery mode | a Lab-owned Mac | Admin | free | 409 own lease covering transition and idle device required
+recovery mode | a Lab-owned Mac | Admin | own Lease | 200
+recovery mode | a Lab-owned Mac | Admin | another's Lease | 409 own lease covering transition and idle device required
+recovery mode | a Lab-owned Mac | Maintainer | free | 409 own lease covering transition and idle device required
+recovery mode | a Lab-owned Mac | Maintainer | own Lease | 200
+recovery mode | a Lab-owned Mac | Maintainer | another's Lease | 409 own lease covering transition and idle device required
+recovery mode | a Lab-owned Mac | M team member | any | 403 @grace is an M team member; this needs a Maintainer
+recovery mode | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this needs a Maintainer
+recovery mode | a Lab-owned Mac | the lab itself | any | -
+recovery mode | a Volunteer's Mac | Admin | free | 409 own lease covering transition and idle device required
+recovery mode | a Volunteer's Mac | Admin | own Lease | 200
+recovery mode | a Volunteer's Mac | Admin | another's Lease | 409 own lease covering transition and idle device required
+recovery mode | a Volunteer's Mac | Maintainer | free | 409 own lease covering transition and idle device required
+recovery mode | a Volunteer's Mac | Maintainer | own Lease | 200
+recovery mode | a Volunteer's Mac | Maintainer | another's Lease | 409 own lease covering transition and idle device required
+recovery mode | a Volunteer's Mac | M team member | any | 403 @grace is an M team member; this needs a Maintainer
+recovery mode | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this needs a Maintainer
+recovery mode | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this needs a Maintainer
+recovery mode | a Volunteer's Mac | the lab itself | any | -
+a Compare | a Lab-owned Mac | Admin | any | 404 no package set "9.8" (lab set list)
+a Compare | a Lab-owned Mac | Maintainer | any | 404 no package set "9.8" (lab set list)
+a Compare | a Lab-owned Mac | M team member | any | 403 @grace is an M team member; this needs a Maintainer
+a Compare | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this needs a Maintainer
+a Compare | a Lab-owned Mac | the lab itself | any | -
+a Compare | a Volunteer's Mac | Admin | any | 404 no package set "9.8" (lab set list)
+a Compare | a Volunteer's Mac | Maintainer | any | 404 no package set "9.8" (lab set list)
+a Compare | a Volunteer's Mac | M team member | any | 403 @grace is an M team member; this needs a Maintainer
+a Compare | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this needs a Maintainer
+a Compare | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this needs a Maintainer
+a Compare | a Volunteer's Mac | the lab itself | any | -
+a Performance rerun | a Lab-owned Mac | Admin | any | 404 no Release "9.9": a Release is listed once its manifest is frozen
+a Performance rerun | a Lab-owned Mac | Maintainer | any | 404 no Release "9.9": a Release is listed once its manifest is frozen
+a Performance rerun | a Lab-owned Mac | M team member | free | 403 a Performance rerun is a Maintainer's, or the Lease holder's of MAC: `lab lease MAC` first
+a Performance rerun | a Lab-owned Mac | M team member | own Lease | 404 no Release "9.9": a Release is listed once its manifest is frozen
+a Performance rerun | a Lab-owned Mac | M team member | another's Lease | 403 a Performance rerun is a Maintainer's, or the Lease holder's of MAC: `lab lease MAC` first
+a Performance rerun | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a Performance rerun | a Lab-owned Mac | the lab itself | any | -
+a Performance rerun | a Volunteer's Mac | Admin | any | 404 no Release "9.9": a Release is listed once its manifest is frozen
+a Performance rerun | a Volunteer's Mac | Maintainer | any | 404 no Release "9.9": a Release is listed once its manifest is frozen
+a Performance rerun | a Volunteer's Mac | M team member | free | 403 a Performance rerun is a Maintainer's, or the Lease holder's of MAC: `lab lease MAC` first
+a Performance rerun | a Volunteer's Mac | M team member | own Lease | 404 no Release "9.9": a Release is listed once its manifest is frozen
+a Performance rerun | a Volunteer's Mac | M team member | another's Lease | 403 a Performance rerun is a Maintainer's, or the Lease holder's of MAC: `lab lease MAC` first
+a Performance rerun | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a Performance rerun | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a Performance rerun | a Volunteer's Mac | the lab itself | any | -
+an agent update | a Lab-owned Mac | Admin | free | 409 MAC is offline, so its lab-agent cannot be updated now
+an agent update | a Lab-owned Mac | Admin | own Lease | 409 MAC is not idle: owner holds a Lease on it until 13:00:00. lab agent-update waits for no job and no Lease
+an agent update | a Lab-owned Mac | Admin | another's Lease | 409 MAC is not idle: joshua holds a Lease on it until 13:00:00. lab agent-update waits for no job and no Lease
+an agent update | a Lab-owned Mac | Maintainer | free | 409 MAC is offline, so its lab-agent cannot be updated now
+an agent update | a Lab-owned Mac | Maintainer | own Lease | 409 MAC is not idle: ravi holds a Lease on it until 13:00:00. lab agent-update waits for no job and no Lease
+an agent update | a Lab-owned Mac | Maintainer | another's Lease | 409 MAC is not idle: joshua holds a Lease on it until 13:00:00. lab agent-update waits for no job and no Lease
+an agent update | a Lab-owned Mac | M team member | any | 403 @grace is an M team member; this needs a Maintainer
+an agent update | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this needs a Maintainer
+an agent update | a Lab-owned Mac | the lab itself | free | MAC is offline, so its lab-agent cannot be updated now
+an agent update | a Lab-owned Mac | the lab itself | own Lease | -
+an agent update | a Lab-owned Mac | the lab itself | another's Lease | MAC is not idle: joshua holds a Lease on it until 13:00:00. lab agent-update waits for no job and no Lease
+an agent update | a Volunteer's Mac | Admin | free | 409 MAC is offline, so its lab-agent cannot be updated now
+an agent update | a Volunteer's Mac | Admin | own Lease | 409 MAC is not idle: owner holds a Lease on it until 13:00:00. lab agent-update waits for no job and no Lease
+an agent update | a Volunteer's Mac | Admin | another's Lease | 409 MAC is not idle: joshua holds a Lease on it until 13:00:00. lab agent-update waits for no job and no Lease
+an agent update | a Volunteer's Mac | Maintainer | free | 409 MAC is offline, so its lab-agent cannot be updated now
+an agent update | a Volunteer's Mac | Maintainer | own Lease | 409 MAC is not idle: ravi holds a Lease on it until 13:00:00. lab agent-update waits for no job and no Lease
+an agent update | a Volunteer's Mac | Maintainer | another's Lease | 409 MAC is not idle: joshua holds a Lease on it until 13:00:00. lab agent-update waits for no job and no Lease
+an agent update | a Volunteer's Mac | M team member | any | 403 @grace is an M team member; this needs a Maintainer
+an agent update | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this needs a Maintainer
+an agent update | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this needs a Maintainer
+an agent update | a Volunteer's Mac | the lab itself | free | MAC is offline, so its lab-agent cannot be updated now
+an agent update | a Volunteer's Mac | the lab itself | own Lease | -
+an agent update | a Volunteer's Mac | the lab itself | another's Lease | MAC is not idle: joshua holds a Lease on it until 13:00:00. lab agent-update waits for no job and no Lease
+a scheduled Performance run | a Lab-owned Mac | the lab itself | free | claims the Mac
+a scheduled Performance run | a Lab-owned Mac | the lab itself | own Lease | -
+a scheduled Performance run | a Lab-owned Mac | the lab itself | another's Lease | it is leased
+a scheduled Performance run | a Volunteer's Mac | the lab itself | free | claims the Mac
+a scheduled Performance run | a Volunteer's Mac | the lab itself | own Lease | -
+a scheduled Performance run | a Volunteer's Mac | the lab itself | another's Lease | it is leased
+a Lease | a Lab-owned Mac | Admin | free | 200
+a Lease | a Lab-owned Mac | Admin | own Lease | 200
+a Lease | a Lab-owned Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00
+a Lease | a Lab-owned Mac | Maintainer | free | 200
+a Lease | a Lab-owned Mac | Maintainer | own Lease | 200
+a Lease | a Lab-owned Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00
+a Lease | a Lab-owned Mac | M team member | free | 200
+a Lease | a Lab-owned Mac | M team member | own Lease | 200
+a Lease | a Lab-owned Mac | M team member | another's Lease | 409 MAC is leased by joshua until 13:00:00
+a Lease | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a Lease | a Lab-owned Mac | the lab itself | any | -
+a Lease | a Volunteer's Mac | Admin | free | 200
+a Lease | a Volunteer's Mac | Admin | own Lease | 200
+a Lease | a Volunteer's Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00
+a Lease | a Volunteer's Mac | Maintainer | free | 200
+a Lease | a Volunteer's Mac | Maintainer | own Lease | 200
+a Lease | a Volunteer's Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00
+a Lease | a Volunteer's Mac | M team member | free | 200
+a Lease | a Volunteer's Mac | M team member | own Lease | 200
+a Lease | a Volunteer's Mac | M team member | another's Lease | 409 MAC is leased by joshua until 13:00:00
+a Lease | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a Lease | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+a Lease | a Volunteer's Mac | the lab itself | any | -
+a Lease on the Macs page | a Lab-owned Mac | Admin | free | 303 to /macs
+a Lease on the Macs page | a Lab-owned Mac | Admin | own Lease | 303 to /macs
+a Lease on the Macs page | a Lab-owned Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00
+a Lease on the Macs page | a Lab-owned Mac | Maintainer | free | 303 to /macs
+a Lease on the Macs page | a Lab-owned Mac | Maintainer | own Lease | 303 to /macs
+a Lease on the Macs page | a Lab-owned Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00
+a Lease on the Macs page | a Lab-owned Mac | M team member | free | 303 to /macs
+a Lease on the Macs page | a Lab-owned Mac | M team member | own Lease | 303 to /macs
+a Lease on the Macs page | a Lab-owned Mac | M team member | another's Lease | 409 MAC is leased by joshua until 13:00:00
+a Lease on the Macs page | a Lab-owned Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+a Lease on the Macs page | a Lab-owned Mac | the lab itself | any | -
+a Lease on the Macs page | a Volunteer's Mac | Admin | free | 303 to /macs
+a Lease on the Macs page | a Volunteer's Mac | Admin | own Lease | 303 to /macs
+a Lease on the Macs page | a Volunteer's Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00
+a Lease on the Macs page | a Volunteer's Mac | Maintainer | free | 303 to /macs
+a Lease on the Macs page | a Volunteer's Mac | Maintainer | own Lease | 303 to /macs
+a Lease on the Macs page | a Volunteer's Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00
+a Lease on the Macs page | a Volunteer's Mac | M team member | free | 303 to /macs
+a Lease on the Macs page | a Volunteer's Mac | M team member | own Lease | 303 to /macs
+a Lease on the Macs page | a Volunteer's Mac | M team member | another's Lease | 409 MAC is leased by joshua until 13:00:00
+a Lease on the Macs page | a Volunteer's Mac | the Mac's Volunteer | any | 404 Not found · Omarchy Mac Lab
+a Lease on the Macs page | a Volunteer's Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+a Lease on the Macs page | a Volunteer's Mac | the lab itself | any | -
+a longer Lease on the Macs page | a Lab-owned Mac | Admin | free | 409 you hold no Lease on MAC to renew
+a longer Lease on the Macs page | a Lab-owned Mac | Admin | own Lease | 303 to /macs
+a longer Lease on the Macs page | a Lab-owned Mac | Admin | another's Lease | 409 you hold no Lease on MAC to renew
+a longer Lease on the Macs page | a Lab-owned Mac | Maintainer | free | 409 you hold no Lease on MAC to renew
+a longer Lease on the Macs page | a Lab-owned Mac | Maintainer | own Lease | 303 to /macs
+a longer Lease on the Macs page | a Lab-owned Mac | Maintainer | another's Lease | 409 you hold no Lease on MAC to renew
+a longer Lease on the Macs page | a Lab-owned Mac | M team member | free | 409 you hold no Lease on MAC to renew
+a longer Lease on the Macs page | a Lab-owned Mac | M team member | own Lease | 303 to /macs
+a longer Lease on the Macs page | a Lab-owned Mac | M team member | another's Lease | 409 you hold no Lease on MAC to renew
+a longer Lease on the Macs page | a Lab-owned Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+a longer Lease on the Macs page | a Lab-owned Mac | the lab itself | any | -
+a longer Lease on the Macs page | a Volunteer's Mac | Admin | free | 409 you hold no Lease on MAC to renew
+a longer Lease on the Macs page | a Volunteer's Mac | Admin | own Lease | 303 to /macs
+a longer Lease on the Macs page | a Volunteer's Mac | Admin | another's Lease | 409 you hold no Lease on MAC to renew
+a longer Lease on the Macs page | a Volunteer's Mac | Maintainer | free | 409 you hold no Lease on MAC to renew
+a longer Lease on the Macs page | a Volunteer's Mac | Maintainer | own Lease | 303 to /macs
+a longer Lease on the Macs page | a Volunteer's Mac | Maintainer | another's Lease | 409 you hold no Lease on MAC to renew
+a longer Lease on the Macs page | a Volunteer's Mac | M team member | free | 409 you hold no Lease on MAC to renew
+a longer Lease on the Macs page | a Volunteer's Mac | M team member | own Lease | 303 to /macs
+a longer Lease on the Macs page | a Volunteer's Mac | M team member | another's Lease | 409 you hold no Lease on MAC to renew
+a longer Lease on the Macs page | a Volunteer's Mac | the Mac's Volunteer | any | 404 Not found · Omarchy Mac Lab
+a longer Lease on the Macs page | a Volunteer's Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+a longer Lease on the Macs page | a Volunteer's Mac | the lab itself | any | -
+the end of a Lease | a Lab-owned Mac | Admin | free | 200
+the end of a Lease | a Lab-owned Mac | Admin | own Lease | 200
+the end of a Lease | a Lab-owned Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; only joshua can release it, or a Maintainer with `lab release MAC --force`
+the end of a Lease | a Lab-owned Mac | Maintainer | free | 200
+the end of a Lease | a Lab-owned Mac | Maintainer | own Lease | 200
+the end of a Lease | a Lab-owned Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; only joshua can release it, or a Maintainer with `lab release MAC --force`
+the end of a Lease | a Lab-owned Mac | M team member | free | 200
+the end of a Lease | a Lab-owned Mac | M team member | own Lease | 200
+the end of a Lease | a Lab-owned Mac | M team member | another's Lease | 409 MAC is leased by joshua until 13:00:00; only joshua can release it, or a Maintainer with `lab release MAC --force`
+the end of a Lease | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+the end of a Lease | a Lab-owned Mac | the lab itself | any | -
+the end of a Lease | a Volunteer's Mac | Admin | free | 200
+the end of a Lease | a Volunteer's Mac | Admin | own Lease | 200
+the end of a Lease | a Volunteer's Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; only joshua can release it, or a Maintainer with `lab release MAC --force`
+the end of a Lease | a Volunteer's Mac | Maintainer | free | 200
+the end of a Lease | a Volunteer's Mac | Maintainer | own Lease | 200
+the end of a Lease | a Volunteer's Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; only joshua can release it, or a Maintainer with `lab release MAC --force`
+the end of a Lease | a Volunteer's Mac | M team member | free | 200
+the end of a Lease | a Volunteer's Mac | M team member | own Lease | 200
+the end of a Lease | a Volunteer's Mac | M team member | another's Lease | 409 MAC is leased by joshua until 13:00:00; only joshua can release it, or a Maintainer with `lab release MAC --force`
+the end of a Lease | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this is for the M team and Maintainers
+the end of a Lease | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+the end of a Lease | a Volunteer's Mac | the lab itself | any | -
+the end of a Lease, forced | a Lab-owned Mac | Admin | any | 200
+the end of a Lease, forced | a Lab-owned Mac | Maintainer | any | 200
+the end of a Lease, forced | a Lab-owned Mac | M team member | free | 200
+the end of a Lease, forced | a Lab-owned Mac | M team member | own Lease | 200
+the end of a Lease, forced | a Lab-owned Mac | M team member | another's Lease | 403 only a Maintainer ends another person's Lease
+the end of a Lease, forced | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+the end of a Lease, forced | a Lab-owned Mac | the lab itself | any | -
+the end of a Lease, forced | a Volunteer's Mac | Admin | any | 200
+the end of a Lease, forced | a Volunteer's Mac | Maintainer | any | 200
+the end of a Lease, forced | a Volunteer's Mac | M team member | free | 200
+the end of a Lease, forced | a Volunteer's Mac | M team member | own Lease | 200
+the end of a Lease, forced | a Volunteer's Mac | M team member | another's Lease | 403 only a Maintainer ends another person's Lease
+the end of a Lease, forced | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this is for the M team and Maintainers
+the end of a Lease, forced | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+the end of a Lease, forced | a Volunteer's Mac | the lab itself | any | -
+the end of a Lease on the Macs page | a Lab-owned Mac | Admin | free | 409 you hold no Lease on MAC to release
+the end of a Lease on the Macs page | a Lab-owned Mac | Admin | own Lease | 303 to /macs
+the end of a Lease on the Macs page | a Lab-owned Mac | Admin | another's Lease | 409 you hold no Lease on MAC to release
+the end of a Lease on the Macs page | a Lab-owned Mac | Maintainer | free | 409 you hold no Lease on MAC to release
+the end of a Lease on the Macs page | a Lab-owned Mac | Maintainer | own Lease | 303 to /macs
+the end of a Lease on the Macs page | a Lab-owned Mac | Maintainer | another's Lease | 409 you hold no Lease on MAC to release
+the end of a Lease on the Macs page | a Lab-owned Mac | M team member | free | 409 you hold no Lease on MAC to release
+the end of a Lease on the Macs page | a Lab-owned Mac | M team member | own Lease | 303 to /macs
+the end of a Lease on the Macs page | a Lab-owned Mac | M team member | another's Lease | 409 you hold no Lease on MAC to release
+the end of a Lease on the Macs page | a Lab-owned Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the end of a Lease on the Macs page | a Lab-owned Mac | the lab itself | any | -
+the end of a Lease on the Macs page | a Volunteer's Mac | Admin | free | 409 you hold no Lease on MAC to release
+the end of a Lease on the Macs page | a Volunteer's Mac | Admin | own Lease | 303 to /macs
+the end of a Lease on the Macs page | a Volunteer's Mac | Admin | another's Lease | 409 you hold no Lease on MAC to release
+the end of a Lease on the Macs page | a Volunteer's Mac | Maintainer | free | 409 you hold no Lease on MAC to release
+the end of a Lease on the Macs page | a Volunteer's Mac | Maintainer | own Lease | 303 to /macs
+the end of a Lease on the Macs page | a Volunteer's Mac | Maintainer | another's Lease | 409 you hold no Lease on MAC to release
+the end of a Lease on the Macs page | a Volunteer's Mac | M team member | free | 409 you hold no Lease on MAC to release
+the end of a Lease on the Macs page | a Volunteer's Mac | M team member | own Lease | 303 to /macs
+the end of a Lease on the Macs page | a Volunteer's Mac | M team member | another's Lease | 409 you hold no Lease on MAC to release
+the end of a Lease on the Macs page | a Volunteer's Mac | the Mac's Volunteer | any | 404 Not found · Omarchy Mac Lab
+the end of a Lease on the Macs page | a Volunteer's Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the end of a Lease on the Macs page | a Volunteer's Mac | the lab itself | any | -
+the end of another person's Lease on the People page | a Lab-owned Mac | Admin | free | 409 @joshua holds no Lease on MAC.
+the end of another person's Lease on the People page | a Lab-owned Mac | Admin | own Lease | 409 @joshua holds no Lease on MAC.
+the end of another person's Lease on the People page | a Lab-owned Mac | Admin | another's Lease | 303 to /people?open=8104
+the end of another person's Lease on the People page | a Lab-owned Mac | Maintainer | free | 409 @joshua holds no Lease on MAC.
+the end of another person's Lease on the People page | a Lab-owned Mac | Maintainer | own Lease | 409 @joshua holds no Lease on MAC.
+the end of another person's Lease on the People page | a Lab-owned Mac | Maintainer | another's Lease | 303 to /people?open=8104
+the end of another person's Lease on the People page | a Lab-owned Mac | M team member | any | 404 Not found · Omarchy Mac Lab
+the end of another person's Lease on the People page | a Lab-owned Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the end of another person's Lease on the People page | a Lab-owned Mac | the lab itself | any | -
+the end of another person's Lease on the People page | a Volunteer's Mac | Admin | free | 409 @joshua holds no Lease on MAC.
+the end of another person's Lease on the People page | a Volunteer's Mac | Admin | own Lease | 409 @joshua holds no Lease on MAC.
+the end of another person's Lease on the People page | a Volunteer's Mac | Admin | another's Lease | 303 to /people?open=8104
+the end of another person's Lease on the People page | a Volunteer's Mac | Maintainer | free | 409 @joshua holds no Lease on MAC.
+the end of another person's Lease on the People page | a Volunteer's Mac | Maintainer | own Lease | 409 @joshua holds no Lease on MAC.
+the end of another person's Lease on the People page | a Volunteer's Mac | Maintainer | another's Lease | 303 to /people?open=8104
+the end of another person's Lease on the People page | a Volunteer's Mac | M team member | any | 404 Not found · Omarchy Mac Lab
+the end of another person's Lease on the People page | a Volunteer's Mac | the Mac's Volunteer | any | 404 Not found · Omarchy Mac Lab
+the end of another person's Lease on the People page | a Volunteer's Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the end of another person's Lease on the People page | a Volunteer's Mac | the lab itself | any | -
+the cancel of their own job | a Lab-owned Mac | Admin | any | 200
+the cancel of their own job | a Lab-owned Mac | Maintainer | any | 200
+the cancel of their own job | a Lab-owned Mac | M team member | any | 200
+the cancel of their own job | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+the cancel of their own job | a Lab-owned Mac | the lab itself | any | -
+the cancel of their own job | a Volunteer's Mac | Admin | any | 200
+the cancel of their own job | a Volunteer's Mac | Maintainer | any | 200
+the cancel of their own job | a Volunteer's Mac | M team member | any | 200
+the cancel of their own job | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this is for the M team and Maintainers
+the cancel of their own job | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+the cancel of their own job | a Volunteer's Mac | the lab itself | any | -
+the cancel of another person's job | a Lab-owned Mac | Admin | any | 200
+the cancel of another person's job | a Lab-owned Mac | Maintainer | any | 200
+the cancel of another person's job | a Lab-owned Mac | M team member | any | 403 an M team member cancels only their own jobs: job JOB is @joshua
+the cancel of another person's job | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+the cancel of another person's job | a Lab-owned Mac | the lab itself | any | -
+the cancel of another person's job | a Volunteer's Mac | Admin | any | 200
+the cancel of another person's job | a Volunteer's Mac | Maintainer | any | 200
+the cancel of another person's job | a Volunteer's Mac | M team member | any | 403 an M team member cancels only their own jobs: job JOB is @joshua
+the cancel of another person's job | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this is for the M team and Maintainers
+the cancel of another person's job | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+the cancel of another person's job | a Volunteer's Mac | the lab itself | any | -
+the report of their own job, published | a Lab-owned Mac | Admin | any | 409 not published: this job has no omarchy-m-test report
+the report of their own job, published | a Lab-owned Mac | Maintainer | any | 409 not published: this job has no omarchy-m-test report
+the report of their own job, published | a Lab-owned Mac | M team member | any | 409 not published: this job has no omarchy-m-test report
+the report of their own job, published | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+the report of their own job, published | a Lab-owned Mac | the lab itself | any | -
+the report of their own job, published | a Volunteer's Mac | Admin | any | 409 not published: this job has no omarchy-m-test report
+the report of their own job, published | a Volunteer's Mac | Maintainer | any | 409 not published: this job has no omarchy-m-test report
+the report of their own job, published | a Volunteer's Mac | M team member | any | 409 not published: this job has no omarchy-m-test report
+the report of their own job, published | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this is for the M team and Maintainers
+the report of their own job, published | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+the report of their own job, published | a Volunteer's Mac | the lab itself | any | -
+the report of another person's job, published | a Lab-owned Mac | Admin | any | 409 not published: this job has no omarchy-m-test report
+the report of another person's job, published | a Lab-owned Mac | Maintainer | any | 409 not published: this job has no omarchy-m-test report
+the report of another person's job, published | a Lab-owned Mac | M team member | any | 403 an M team member publishes only their own job's report: job JOB is @joshua. Ask a Maintainer
+the report of another person's job, published | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+the report of another person's job, published | a Lab-owned Mac | the lab itself | any | -
+the report of another person's job, published | a Volunteer's Mac | Admin | any | 409 not published: this job has no omarchy-m-test report
+the report of another person's job, published | a Volunteer's Mac | Maintainer | any | 409 not published: this job has no omarchy-m-test report
+the report of another person's job, published | a Volunteer's Mac | M team member | any | 403 an M team member publishes only their own job's report: job JOB is @joshua. Ask a Maintainer
+the report of another person's job, published | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this is for the M team and Maintainers
+the report of another person's job, published | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this is for the M team and Maintainers
+the report of another person's job, published | a Volunteer's Mac | the lab itself | any | -
+Done | a Lab-owned Mac | Admin | any | 409 job JOB is not waiting for a person
+Done | a Lab-owned Mac | Maintainer | any | 409 job JOB is not waiting for a person
+Done | a Lab-owned Mac | M team member | any | 403 @grace is an M team member; this needs a Maintainer
+Done | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this needs a Maintainer
+Done | a Lab-owned Mac | the lab itself | any | -
+Done | a Volunteer's Mac | Admin | any | 409 job JOB is not waiting for a person
+Done | a Volunteer's Mac | Maintainer | any | 409 job JOB is not waiting for a person
+Done | a Volunteer's Mac | M team member | any | 403 @grace is an M team member; this needs a Maintainer
+Done | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this needs a Maintainer
+Done | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this needs a Maintainer
+Done | a Volunteer's Mac | the lab itself | any | -
+the report of a Compare, published | a Lab-owned Mac | Admin | any | 404 no Compare JOB
+the report of a Compare, published | a Lab-owned Mac | Maintainer | any | 404 no Compare JOB
+the report of a Compare, published | a Lab-owned Mac | M team member | any | 403 @grace is an M team member; this needs a Maintainer
+the report of a Compare, published | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this needs a Maintainer
+the report of a Compare, published | a Lab-owned Mac | the lab itself | any | -
+the report of a Compare, published | a Volunteer's Mac | Admin | any | 404 no Compare JOB
+the report of a Compare, published | a Volunteer's Mac | Maintainer | any | 404 no Compare JOB
+the report of a Compare, published | a Volunteer's Mac | M team member | any | 403 @grace is an M team member; this needs a Maintainer
+the report of a Compare, published | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this needs a Maintainer
+the report of a Compare, published | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this needs a Maintainer
+the report of a Compare, published | a Volunteer's Mac | the lab itself | any | -
+a job left out of the gate | a Lab-owned Mac | Admin | any | 200
+a job left out of the gate | a Lab-owned Mac | Maintainer | any | 200
+a job left out of the gate | a Lab-owned Mac | M team member | any | 403 @grace is an M team member; this needs a Maintainer
+a job left out of the gate | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this needs a Maintainer
+a job left out of the gate | a Lab-owned Mac | the lab itself | any | -
+a job left out of the gate | a Volunteer's Mac | Admin | any | 200
+a job left out of the gate | a Volunteer's Mac | Maintainer | any | 200
+a job left out of the gate | a Volunteer's Mac | M team member | any | 403 @grace is an M team member; this needs a Maintainer
+a job left out of the gate | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this needs a Maintainer
+a job left out of the gate | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this needs a Maintainer
+a job left out of the gate | a Volunteer's Mac | the lab itself | any | -
+an upload for a job on the Mac | a Lab-owned Mac | Admin | any | 200
+an upload for a job on the Mac | a Lab-owned Mac | Maintainer | any | 200
+an upload for a job on the Mac | a Lab-owned Mac | M team member | free | 403 an M team member uploads an artifact only for a job on a Mac they lease: name the Mac (--for MAC) while you hold its Lease
+an upload for a job on the Mac | a Lab-owned Mac | M team member | own Lease | 200
+an upload for a job on the Mac | a Lab-owned Mac | M team member | another's Lease | 403 an M team member uploads an artifact only for a job on a Mac they lease: name the Mac (--for MAC) while you hold its Lease
+an upload for a job on the Mac | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; builds are for Maintainers, and for the M team once M team builds open
+an upload for a job on the Mac | a Lab-owned Mac | the lab itself | any | -
+an upload for a job on the Mac | a Volunteer's Mac | Admin | any | 200
+an upload for a job on the Mac | a Volunteer's Mac | Maintainer | any | 200
+an upload for a job on the Mac | a Volunteer's Mac | M team member | free | 403 an M team member uploads an artifact only for a job on a Mac they lease: name the Mac (--for MAC) while you hold its Lease
+an upload for a job on the Mac | a Volunteer's Mac | M team member | own Lease | 200
+an upload for a job on the Mac | a Volunteer's Mac | M team member | another's Lease | 403 an M team member uploads an artifact only for a job on a Mac they lease: name the Mac (--for MAC) while you hold its Lease
+an upload for a job on the Mac | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; builds are for Maintainers, and for the M team once M team builds open
+an upload for a job on the Mac | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; builds are for Maintainers, and for the M team once M team builds open
+an upload for a job on the Mac | a Volunteer's Mac | the lab itself | any | -
+a grant of an artifact to the Mac | a Lab-owned Mac | Admin | any | 200
+a grant of an artifact to the Mac | a Lab-owned Mac | Maintainer | any | 200
+a grant of an artifact to the Mac | a Lab-owned Mac | M team member | any | 403 @grace is an M team member; this needs a Maintainer
+a grant of an artifact to the Mac | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this needs a Maintainer
+a grant of an artifact to the Mac | a Lab-owned Mac | the lab itself | any | -
+a grant of an artifact to the Mac | a Volunteer's Mac | Admin | any | 200
+a grant of an artifact to the Mac | a Volunteer's Mac | Maintainer | any | 200
+a grant of an artifact to the Mac | a Volunteer's Mac | M team member | any | 403 @grace is an M team member; this needs a Maintainer
+a grant of an artifact to the Mac | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this needs a Maintainer
+a grant of an artifact to the Mac | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this needs a Maintainer
+a grant of an artifact to the Mac | a Volunteer's Mac | the lab itself | any | -
+the end of the Mac's enrollment | a Lab-owned Mac | Admin | any | 200
+the end of the Mac's enrollment | a Lab-owned Mac | Maintainer | any | 200
+the end of the Mac's enrollment | a Lab-owned Mac | M team member | any | 403 @grace is an M team member; this needs a Maintainer
+the end of the Mac's enrollment | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this needs a Maintainer
+the end of the Mac's enrollment | a Lab-owned Mac | the lab itself | any | -
+the end of the Mac's enrollment | a Volunteer's Mac | Admin | any | 200
+the end of the Mac's enrollment | a Volunteer's Mac | Maintainer | any | 200
+the end of the Mac's enrollment | a Volunteer's Mac | M team member | any | 403 @grace is an M team member; this needs a Maintainer
+the end of the Mac's enrollment | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this needs a Maintainer
+the end of the Mac's enrollment | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this needs a Maintainer
+the end of the Mac's enrollment | a Volunteer's Mac | the lab itself | any | -
+lab forget | a Lab-owned Mac | Admin | free | 200
+lab forget | a Lab-owned Mac | Admin | own Lease | 409 MAC is leased by owner until 2026-11-14 13:00:00: release the lease first (`lab release MAC`, or `lab release MAC --force` if it is another Maintainer's), or pass --force
+lab forget | a Lab-owned Mac | Admin | another's Lease | 409 MAC is leased by joshua until 2026-11-14 13:00:00: release the lease first (`lab release MAC`, or `lab release MAC --force` if it is another Maintainer's), or pass --force
+lab forget | a Lab-owned Mac | Maintainer | free | 200
+lab forget | a Lab-owned Mac | Maintainer | own Lease | 409 MAC is leased by ravi until 2026-11-14 13:00:00: release the lease first (`lab release MAC`, or `lab release MAC --force` if it is another Maintainer's), or pass --force
+lab forget | a Lab-owned Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 2026-11-14 13:00:00: release the lease first (`lab release MAC`, or `lab release MAC --force` if it is another Maintainer's), or pass --force
+lab forget | a Lab-owned Mac | M team member | any | 403 @grace is an M team member; this needs a Maintainer
+lab forget | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this needs a Maintainer
+lab forget | a Lab-owned Mac | the lab itself | any | -
+lab forget | a Volunteer's Mac | Admin | free | 200
+lab forget | a Volunteer's Mac | Admin | own Lease | 409 MAC is leased by owner until 2026-11-14 13:00:00: release the lease first (`lab release MAC`, or `lab release MAC --force` if it is another Maintainer's), or pass --force
+lab forget | a Volunteer's Mac | Admin | another's Lease | 409 MAC is leased by joshua until 2026-11-14 13:00:00: release the lease first (`lab release MAC`, or `lab release MAC --force` if it is another Maintainer's), or pass --force
+lab forget | a Volunteer's Mac | Maintainer | free | 200
+lab forget | a Volunteer's Mac | Maintainer | own Lease | 409 MAC is leased by ravi until 2026-11-14 13:00:00: release the lease first (`lab release MAC`, or `lab release MAC --force` if it is another Maintainer's), or pass --force
+lab forget | a Volunteer's Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 2026-11-14 13:00:00: release the lease first (`lab release MAC`, or `lab release MAC --force` if it is another Maintainer's), or pass --force
+lab forget | a Volunteer's Mac | M team member | any | 403 @grace is an M team member; this needs a Maintainer
+lab forget | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this needs a Maintainer
+lab forget | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this needs a Maintainer
+lab forget | a Volunteer's Mac | the lab itself | any | -
+a build for the Mac | a Lab-owned Mac | Admin | any | 400 a build's source is a public repository at https://github.com/<owner>/<repo>: gitlab.com is not on the lab's list of other hosts
+a build for the Mac | a Lab-owned Mac | Maintainer | any | 400 a build's source is a public repository at https://github.com/<owner>/<repo>: gitlab.com is not on the lab's list of other hosts
+a build for the Mac | a Lab-owned Mac | M team member | free | 403 an M team member builds only for a job on a Mac they lease: name the Mac (--device MAC) while you hold its Lease
+a build for the Mac | a Lab-owned Mac | M team member | own Lease | 400 a build's source is a public repository at https://github.com/<owner>/<repo>: gitlab.com is not on the lab's list of other hosts
+a build for the Mac | a Lab-owned Mac | M team member | another's Lease | 403 an M team member builds only for a job on a Mac they lease: name the Mac (--device MAC) while you hold its Lease
+a build for the Mac | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; builds are for Maintainers, and for the M team once M team builds open
+a build for the Mac | a Lab-owned Mac | the lab itself | any | -
+a build for the Mac | a Volunteer's Mac | Admin | any | 400 a build's source is a public repository at https://github.com/<owner>/<repo>: gitlab.com is not on the lab's list of other hosts
+a build for the Mac | a Volunteer's Mac | Maintainer | any | 400 a build's source is a public repository at https://github.com/<owner>/<repo>: gitlab.com is not on the lab's list of other hosts
+a build for the Mac | a Volunteer's Mac | M team member | free | 403 an M team member builds only for a job on a Mac they lease: name the Mac (--device MAC) while you hold its Lease
+a build for the Mac | a Volunteer's Mac | M team member | own Lease | 400 a build's source is a public repository at https://github.com/<owner>/<repo>: gitlab.com is not on the lab's list of other hosts
+a build for the Mac | a Volunteer's Mac | M team member | another's Lease | 403 an M team member builds only for a job on a Mac they lease: name the Mac (--device MAC) while you hold its Lease
+a build for the Mac | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; builds are for Maintainers, and for the M team once M team builds open
+a build for the Mac | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; builds are for Maintainers, and for the M team once M team builds open
+a build for the Mac | a Volunteer's Mac | the lab itself | any | -
+the at-the-Mac macOS run | a Lab-owned Mac | Admin | any | 409 MAC: no macOS run of this Mac waits for a person
+the at-the-Mac macOS run | a Lab-owned Mac | Maintainer | any | 409 MAC: no macOS run of this Mac waits for a person
+the at-the-Mac macOS run | a Lab-owned Mac | M team member | any | 409 MAC: no macOS run of this Mac waits for a person
+the at-the-Mac macOS run | a Lab-owned Mac | another Volunteer | any | 404 no device "MAC"
+the at-the-Mac macOS run | a Lab-owned Mac | the lab itself | any | -
+the at-the-Mac macOS run | a Volunteer's Mac | Admin | any | 409 MAC: no macOS run of this Mac waits for a person
+the at-the-Mac macOS run | a Volunteer's Mac | Maintainer | any | 409 MAC: no macOS run of this Mac waits for a person
+the at-the-Mac macOS run | a Volunteer's Mac | M team member | any | 403 only MAC's Volunteer or a Maintainer says they are at it
+the at-the-Mac macOS run | a Volunteer's Mac | the Mac's Volunteer | any | 409 MAC: no macOS run of this Mac waits for a person
+the at-the-Mac macOS run | a Volunteer's Mac | another Volunteer | any | 404 no device "MAC"
+the at-the-Mac macOS run | a Volunteer's Mac | the lab itself | any | -
+the Mac's Availability window | a Lab-owned Mac | Admin | any | 404 No Mac of yours has that name.
+the Mac's Availability window | a Lab-owned Mac | Maintainer | any | 404 No Mac of yours has that name.
+the Mac's Availability window | a Lab-owned Mac | M team member | any | 404 No Mac of yours has that name.
+the Mac's Availability window | a Lab-owned Mac | another Volunteer | any | 404 no device "MAC"
+the Mac's Availability window | a Lab-owned Mac | the lab itself | any | -
+the Mac's Availability window | a Volunteer's Mac | Admin | any | 409 No Pause taken on the site holds this Mac. The site undoes only what it took: what was set on the Mac is changed on the Mac.
+the Mac's Availability window | a Volunteer's Mac | Maintainer | any | 404 No Mac of yours has that name.
+the Mac's Availability window | a Volunteer's Mac | M team member | any | 404 No Mac of yours has that name.
+the Mac's Availability window | a Volunteer's Mac | the Mac's Volunteer | any | 403 Clearing a site Pause on the API is an Admin override; Volunteers resume on My Macs.
+the Mac's Availability window | a Volunteer's Mac | another Volunteer | any | 404 no device "MAC"
+the Mac's Availability window | a Volunteer's Mac | the lab itself | any | -
+a change to the Mac's record | a Lab-owned Mac | Admin | any | 200
+a change to the Mac's record | a Lab-owned Mac | Maintainer | any | 200
+a change to the Mac's record | a Lab-owned Mac | M team member | any | 403 @grace is an M team member; this needs a Maintainer
+a change to the Mac's record | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this needs a Maintainer
+a change to the Mac's record | a Lab-owned Mac | the lab itself | any | -
+a change to the Mac's record | a Volunteer's Mac | Admin | any | 200
+a change to the Mac's record | a Volunteer's Mac | Maintainer | any | 200
+a change to the Mac's record | a Volunteer's Mac | M team member | any | 403 @grace is an M team member; this needs a Maintainer
+a change to the Mac's record | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this needs a Maintainer
+a change to the Mac's record | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this needs a Maintainer
+a change to the Mac's record | a Volunteer's Mac | the lab itself | any | -
+whether the Mac's results count | a Lab-owned Mac | Admin | any | 409 MAC is a Lab-owned Mac: its values make the headline already.
+whether the Mac's results count | a Lab-owned Mac | Maintainer | any | 409 MAC is a Lab-owned Mac: its values make the headline already.
+whether the Mac's results count | a Lab-owned Mac | M team member | any | 403 @grace is an M team member; this needs a Maintainer
+whether the Mac's results count | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this needs a Maintainer
+whether the Mac's results count | a Lab-owned Mac | the lab itself | any | -
+whether the Mac's results count | a Volunteer's Mac | Admin | any | 200
+whether the Mac's results count | a Volunteer's Mac | Maintainer | any | 200
+whether the Mac's results count | a Volunteer's Mac | M team member | any | 403 @grace is an M team member; this needs a Maintainer
+whether the Mac's results count | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this needs a Maintainer
+whether the Mac's results count | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this needs a Maintainer
+whether the Mac's results count | a Volunteer's Mac | the lab itself | any | -
+the Macs page | a Lab-owned Mac | Admin | free | 200 offering: Lease
+the Macs page | a Lab-owned Mac | Admin | own Lease | 200 offering: Renew, Release
+the Macs page | a Lab-owned Mac | Admin | another's Lease | 200 offering:
+the Macs page | a Lab-owned Mac | Maintainer | free | 200 offering: Lease
+the Macs page | a Lab-owned Mac | Maintainer | own Lease | 200 offering: Renew, Release
+the Macs page | a Lab-owned Mac | Maintainer | another's Lease | 200 offering:
+the Macs page | a Lab-owned Mac | M team member | free | 200 offering: Lease 4 hours
+the Macs page | a Lab-owned Mac | M team member | own Lease | 200 offering: Renew, Release
+the Macs page | a Lab-owned Mac | M team member | another's Lease | 200 offering:
+the Macs page | a Lab-owned Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the Macs page | a Lab-owned Mac | the lab itself | any | -
+the Macs page | a Volunteer's Mac | Admin | free | 200 offering: Lease
+the Macs page | a Volunteer's Mac | Admin | own Lease | 200 offering: Renew, Release
+the Macs page | a Volunteer's Mac | Admin | another's Lease | 200 offering:
+the Macs page | a Volunteer's Mac | Maintainer | free | 200 offering: Lease
+the Macs page | a Volunteer's Mac | Maintainer | own Lease | 200 offering: Renew, Release
+the Macs page | a Volunteer's Mac | Maintainer | another's Lease | 200 offering:
+the Macs page | a Volunteer's Mac | M team member | free | 200 offering: Lease 4 hours
+the Macs page | a Volunteer's Mac | M team member | own Lease | 200 offering: Renew, Release
+the Macs page | a Volunteer's Mac | M team member | another's Lease | 200 offering:
+the Macs page | a Volunteer's Mac | the Mac's Volunteer | any | 404 Not found · Omarchy Mac Lab
+the Macs page | a Volunteer's Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the Macs page | a Volunteer's Mac | the lab itself | any | -
+the Mac's page | a Lab-owned Mac | Admin | any | 200 offering: auto off, every 3 s, every 10 s, every 30 s, Capture, Read again
+the Mac's page | a Lab-owned Mac | Maintainer | any | 200 offering: auto off, every 3 s, every 10 s, every 30 s, Capture, Read again
+the Mac's page | a Lab-owned Mac | M team member | free | 200 offering: Lease
+the Mac's page | a Lab-owned Mac | M team member | own Lease | 200 offering: auto off, every 3 s, every 10 s, every 30 s, Capture, Read again
+the Mac's page | a Lab-owned Mac | M team member | another's Lease | 200 offering:
+the Mac's page | a Lab-owned Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the Mac's page | a Lab-owned Mac | the lab itself | any | -
+the Mac's page | a Volunteer's Mac | Admin | free | 200 offering:
+the Mac's page | a Volunteer's Mac | Admin | own Lease | 200 offering: auto off, every 3 s, every 10 s, every 30 s, Capture, Read again
+the Mac's page | a Volunteer's Mac | Admin | another's Lease | 200 offering: auto off, every 3 s, every 10 s, every 30 s, Capture, Read again
+the Mac's page | a Volunteer's Mac | Maintainer | free | 200 offering:
+the Mac's page | a Volunteer's Mac | Maintainer | own Lease | 200 offering: auto off, every 3 s, every 10 s, every 30 s, Capture, Read again
+the Mac's page | a Volunteer's Mac | Maintainer | another's Lease | 200 offering: auto off, every 3 s, every 10 s, every 30 s, Capture, Read again
+the Mac's page | a Volunteer's Mac | M team member | free | 200 offering: Lease
+the Mac's page | a Volunteer's Mac | M team member | own Lease | 200 offering: auto off, every 3 s, every 10 s, every 30 s, Capture, Read again
+the Mac's page | a Volunteer's Mac | M team member | another's Lease | 200 offering:
+the Mac's page | a Volunteer's Mac | the Mac's Volunteer | free | 200 offering:
+the Mac's page | a Volunteer's Mac | the Mac's Volunteer | own Lease | -
+the Mac's page | a Volunteer's Mac | the Mac's Volunteer | another's Lease | 200 offering: Read again
+the Mac's page | a Volunteer's Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the Mac's page | a Volunteer's Mac | the lab itself | any | -
+the page of their own job | a Lab-owned Mac | Admin | any | 200 offering: Retry
+the page of their own job | a Lab-owned Mac | Maintainer | any | 200 offering: Retry
+the page of their own job | a Lab-owned Mac | M team member | any | 200 offering: Retry
+the page of their own job | a Lab-owned Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the page of their own job | a Lab-owned Mac | the lab itself | any | -
+the page of their own job | a Volunteer's Mac | Admin | any | 200 offering: Retry
+the page of their own job | a Volunteer's Mac | Maintainer | any | 200 offering: Retry
+the page of their own job | a Volunteer's Mac | M team member | any | 200 offering: Retry
+the page of their own job | a Volunteer's Mac | the Mac's Volunteer | any | 200 offering:
+the page of their own job | a Volunteer's Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the page of their own job | a Volunteer's Mac | the lab itself | any | -
+the page of another person's job | a Lab-owned Mac | Admin | any | 200 offering: Retry
+the page of another person's job | a Lab-owned Mac | Maintainer | any | 200 offering: Retry
+the page of another person's job | a Lab-owned Mac | M team member | any | 200 offering: Retry
+the page of another person's job | a Lab-owned Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the page of another person's job | a Lab-owned Mac | the lab itself | any | -
+the page of another person's job | a Volunteer's Mac | Admin | any | 200 offering: Retry
+the page of another person's job | a Volunteer's Mac | Maintainer | any | 200 offering: Retry
+the page of another person's job | a Volunteer's Mac | M team member | any | 200 offering: Retry
+the page of another person's job | a Volunteer's Mac | the Mac's Volunteer | any | 200 offering:
+the page of another person's job | a Volunteer's Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the page of another person's job | a Volunteer's Mac | the lab itself | any | -
+the page of another person's queued job | a Lab-owned Mac | Admin | any | 200 offering: Cancel
+the page of another person's queued job | a Lab-owned Mac | Maintainer | any | 200 offering: Cancel
+the page of another person's queued job | a Lab-owned Mac | M team member | any | 200 offering:
+the page of another person's queued job | a Lab-owned Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the page of another person's queued job | a Lab-owned Mac | the lab itself | any | -
+the page of another person's queued job | a Volunteer's Mac | Admin | any | 200 offering: Cancel
+the page of another person's queued job | a Volunteer's Mac | Maintainer | any | 200 offering: Cancel
+the page of another person's queued job | a Volunteer's Mac | M team member | any | 200 offering:
+the page of another person's queued job | a Volunteer's Mac | the Mac's Volunteer | any | 200 offering:
+the page of another person's queued job | a Volunteer's Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the page of another person's queued job | a Volunteer's Mac | the lab itself | any | -
+My Macs | a Lab-owned Mac | Admin | any | 303 to /macs?show=mine
+My Macs | a Lab-owned Mac | Maintainer | any | 303 to /macs?show=mine
+My Macs | a Lab-owned Mac | M team member | any | 303 to /macs?show=mine
+My Macs | a Lab-owned Mac | another Volunteer | any | 200 offering: Pause, Limit to Qualification, Leave, Set up macOS, Save
+My Macs | a Lab-owned Mac | the lab itself | any | -
+My Macs | a Volunteer's Mac | Admin | any | 303 to /macs?show=mine
+My Macs | a Volunteer's Mac | Maintainer | any | 303 to /macs?show=mine
+My Macs | a Volunteer's Mac | M team member | any | 303 to /macs?show=mine
+My Macs | a Volunteer's Mac | the Mac's Volunteer | any | 200 offering: Pause, Limit to Qualification, Leave, Set up macOS, Save
+My Macs | a Volunteer's Mac | another Volunteer | any | 200 offering: Pause, Limit to Qualification, Leave, Set up macOS, Save
+My Macs | a Volunteer's Mac | the lab itself | any | -
+My Macs, by the Mac's name | a Lab-owned Mac | Admin | any | 303 to /macs?show=mine#mac-MAC
+My Macs, by the Mac's name | a Lab-owned Mac | Maintainer | any | 303 to /macs?show=mine#mac-MAC
+My Macs, by the Mac's name | a Lab-owned Mac | M team member | any | 303 to /macs?show=mine#mac-MAC
+My Macs, by the Mac's name | a Lab-owned Mac | another Volunteer | any | 303 to /my-macs#mac-MAC
+My Macs, by the Mac's name | a Lab-owned Mac | the lab itself | any | -
+My Macs, by the Mac's name | a Volunteer's Mac | Admin | any | 303 to /macs?show=mine#mac-MAC
+My Macs, by the Mac's name | a Volunteer's Mac | Maintainer | any | 303 to /macs?show=mine#mac-MAC
+My Macs, by the Mac's name | a Volunteer's Mac | M team member | any | 303 to /macs?show=mine#mac-MAC
+My Macs, by the Mac's name | a Volunteer's Mac | the Mac's Volunteer | any | 303 to /my-macs#mac-MAC
+My Macs, by the Mac's name | a Volunteer's Mac | another Volunteer | any | 303 to /my-macs#mac-MAC
+My Macs, by the Mac's name | a Volunteer's Mac | the lab itself | any | -
+the cancel of another person's job on its page | a Lab-owned Mac | Admin | any | 303 to /jobs/JOB
+the cancel of another person's job on its page | a Lab-owned Mac | Maintainer | any | 303 to /jobs/JOB
+the cancel of another person's job on its page | a Lab-owned Mac | M team member | any | 403 an M team member cancels only their own jobs: job JOB is @joshua
+the cancel of another person's job on its page | a Lab-owned Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the cancel of another person's job on its page | a Lab-owned Mac | the lab itself | any | -
+the cancel of another person's job on its page | a Volunteer's Mac | Admin | any | 303 to /jobs/JOB
+the cancel of another person's job on its page | a Volunteer's Mac | Maintainer | any | 303 to /jobs/JOB
+the cancel of another person's job on its page | a Volunteer's Mac | M team member | any | 403 an M team member cancels only their own jobs: job JOB is @joshua
+the cancel of another person's job on its page | a Volunteer's Mac | the Mac's Volunteer | any | 404 Not found · Omarchy Mac Lab
+the cancel of another person's job on its page | a Volunteer's Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the cancel of another person's job on its page | a Volunteer's Mac | the lab itself | any | -
+a retry of another person's job on its page | a Lab-owned Mac | Admin | free | 303 to /jobs/JOB
+a retry of another person's job on its page | a Lab-owned Mac | Admin | own Lease | 303 to /jobs/JOB
+a retry of another person's job on its page | a Lab-owned Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a retry of another person's job on its page | a Lab-owned Mac | Maintainer | free | 303 to /jobs/JOB
+a retry of another person's job on its page | a Lab-owned Mac | Maintainer | own Lease | 303 to /jobs/JOB
+a retry of another person's job on its page | a Lab-owned Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a retry of another person's job on its page | a Lab-owned Mac | M team member | free | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC`
+a retry of another person's job on its page | a Lab-owned Mac | M team member | own Lease | 303 to /jobs/JOB
+a retry of another person's job on its page | a Lab-owned Mac | M team member | another's Lease | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC` (it is leased by joshua until 13:00:00)
+a retry of another person's job on its page | a Lab-owned Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+a retry of another person's job on its page | a Lab-owned Mac | the lab itself | any | -
+a retry of another person's job on its page | a Volunteer's Mac | Admin | free | 303 to /jobs/JOB
+a retry of another person's job on its page | a Volunteer's Mac | Admin | own Lease | 303 to /jobs/JOB
+a retry of another person's job on its page | a Volunteer's Mac | Admin | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a retry of another person's job on its page | a Volunteer's Mac | Maintainer | free | 303 to /jobs/JOB
+a retry of another person's job on its page | a Volunteer's Mac | Maintainer | own Lease | 303 to /jobs/JOB
+a retry of another person's job on its page | a Volunteer's Mac | Maintainer | another's Lease | 409 MAC is leased by joshua until 13:00:00; its holder does that, or a Maintainer ends the Lease first (`lab release MAC --force`)
+a retry of another person's job on its page | a Volunteer's Mac | M team member | free | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC`
+a retry of another person's job on its page | a Volunteer's Mac | M team member | own Lease | 303 to /jobs/JOB
+a retry of another person's job on its page | a Volunteer's Mac | M team member | another's Lease | 403 @grace needs their own Lease on MAC for jobs: `lab lease MAC` (it is leased by joshua until 13:00:00)
+a retry of another person's job on its page | a Volunteer's Mac | the Mac's Volunteer | any | 404 Not found · Omarchy Mac Lab
+a retry of another person's job on its page | a Volunteer's Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+a retry of another person's job on its page | a Volunteer's Mac | the lab itself | any | -
+the report of another person's job, published on its page | a Lab-owned Mac | Admin | any | 409 Not published: this job has no omarchy-m-test report
+the report of another person's job, published on its page | a Lab-owned Mac | Maintainer | any | 409 Not published: this job has no omarchy-m-test report
+the report of another person's job, published on its page | a Lab-owned Mac | M team member | any | 403 an M team member publishes only their own job's report: job JOB is @joshua. Ask a Maintainer
+the report of another person's job, published on its page | a Lab-owned Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the report of another person's job, published on its page | a Lab-owned Mac | the lab itself | any | -
+the report of another person's job, published on its page | a Volunteer's Mac | Admin | any | 409 Not published: this job has no omarchy-m-test report
+the report of another person's job, published on its page | a Volunteer's Mac | Maintainer | any | 409 Not published: this job has no omarchy-m-test report
+the report of another person's job, published on its page | a Volunteer's Mac | M team member | any | 403 an M team member publishes only their own job's report: job JOB is @joshua. Ask a Maintainer
+the report of another person's job, published on its page | a Volunteer's Mac | the Mac's Volunteer | any | 404 Not found · Omarchy Mac Lab
+the report of another person's job, published on its page | a Volunteer's Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the report of another person's job, published on its page | a Volunteer's Mac | the lab itself | any | -
+Done on the Compare's page | a Lab-owned Mac | Admin | any | 409 job JOB is not waiting for a person
+Done on the Compare's page | a Lab-owned Mac | Maintainer | any | 409 job JOB is not waiting for a person
+Done on the Compare's page | a Lab-owned Mac | M team member | any | 404 Not found · Omarchy Mac Lab
+Done on the Compare's page | a Lab-owned Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+Done on the Compare's page | a Lab-owned Mac | the lab itself | any | -
+Done on the Compare's page | a Volunteer's Mac | Admin | any | 409 job JOB is not waiting for a person
+Done on the Compare's page | a Volunteer's Mac | Maintainer | any | 409 job JOB is not waiting for a person
+Done on the Compare's page | a Volunteer's Mac | M team member | any | 404 Not found · Omarchy Mac Lab
+Done on the Compare's page | a Volunteer's Mac | the Mac's Volunteer | any | 409 job JOB is not waiting for a person
+Done on the Compare's page | a Volunteer's Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+Done on the Compare's page | a Volunteer's Mac | the lab itself | any | -
+the end of the Mac's enrollment on the People page | a Lab-owned Mac | Admin | any | 409 @linus lends no Mac called MAC.
+the end of the Mac's enrollment on the People page | a Lab-owned Mac | Maintainer | any | 409 @linus lends no Mac called MAC.
+the end of the Mac's enrollment on the People page | a Lab-owned Mac | M team member | any | 404 Not found · Omarchy Mac Lab
+the end of the Mac's enrollment on the People page | a Lab-owned Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the end of the Mac's enrollment on the People page | a Lab-owned Mac | the lab itself | any | -
+the end of the Mac's enrollment on the People page | a Volunteer's Mac | Admin | any | 303 to /people?open=8102
+the end of the Mac's enrollment on the People page | a Volunteer's Mac | Maintainer | any | 303 to /people?open=8102
+the end of the Mac's enrollment on the People page | a Volunteer's Mac | M team member | any | 404 Not found · Omarchy Mac Lab
+the end of the Mac's enrollment on the People page | a Volunteer's Mac | the Mac's Volunteer | any | 404 Not found · Omarchy Mac Lab
+the end of the Mac's enrollment on the People page | a Volunteer's Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the end of the Mac's enrollment on the People page | a Volunteer's Mac | the lab itself | any | -
+the at-the-Mac macOS run on the Mac's page | a Lab-owned Mac | Admin | any | 409 MAC: no macOS run of this Mac waits for a person
+the at-the-Mac macOS run on the Mac's page | a Lab-owned Mac | Maintainer | any | 409 MAC: no macOS run of this Mac waits for a person
+the at-the-Mac macOS run on the Mac's page | a Lab-owned Mac | M team member | any | 409 MAC: no macOS run of this Mac waits for a person
+the at-the-Mac macOS run on the Mac's page | a Lab-owned Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the at-the-Mac macOS run on the Mac's page | a Lab-owned Mac | the lab itself | any | -
+the at-the-Mac macOS run on the Mac's page | a Volunteer's Mac | Admin | any | 409 MAC: no macOS run of this Mac waits for a person
+the at-the-Mac macOS run on the Mac's page | a Volunteer's Mac | Maintainer | any | 409 MAC: no macOS run of this Mac waits for a person
+the at-the-Mac macOS run on the Mac's page | a Volunteer's Mac | M team member | any | 404 Not found · Omarchy Mac Lab
+the at-the-Mac macOS run on the Mac's page | a Volunteer's Mac | the Mac's Volunteer | any | 409 MAC: no macOS run of this Mac waits for a person
+the at-the-Mac macOS run on the Mac's page | a Volunteer's Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the at-the-Mac macOS run on the Mac's page | a Volunteer's Mac | the lab itself | any | -
+the Mac's Availability window on the Mac's page | a Lab-owned Mac | Admin | any | 404 Not found · Omarchy Mac Lab
+the Mac's Availability window on the Mac's page | a Lab-owned Mac | Maintainer | any | 404 Not found · Omarchy Mac Lab
+the Mac's Availability window on the Mac's page | a Lab-owned Mac | M team member | any | 404 Not found · Omarchy Mac Lab
+the Mac's Availability window on the Mac's page | a Lab-owned Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the Mac's Availability window on the Mac's page | a Lab-owned Mac | the lab itself | any | -
+the Mac's Availability window on the Mac's page | a Volunteer's Mac | Admin | any | 409 No Pause taken on the site holds this Mac. The site undoes only what it took: what was set on the Mac is changed on the Mac.
+the Mac's Availability window on the Mac's page | a Volunteer's Mac | Maintainer | any | 404 Not found · Omarchy Mac Lab
+the Mac's Availability window on the Mac's page | a Volunteer's Mac | M team member | any | 404 Not found · Omarchy Mac Lab
+the Mac's Availability window on the Mac's page | a Volunteer's Mac | the Mac's Volunteer | any | 404 Not found · Omarchy Mac Lab
+the Mac's Availability window on the Mac's page | a Volunteer's Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the Mac's Availability window on the Mac's page | a Volunteer's Mac | the lab itself | any | -
+whether the Mac's results count, on the Mac's page | a Lab-owned Mac | Admin | any | 409 MAC is a Lab-owned Mac: its values make the headline already.
+whether the Mac's results count, on the Mac's page | a Lab-owned Mac | Maintainer | any | 409 MAC is a Lab-owned Mac: its values make the headline already.
+whether the Mac's results count, on the Mac's page | a Lab-owned Mac | M team member | any | 404 Not found · Omarchy Mac Lab
+whether the Mac's results count, on the Mac's page | a Lab-owned Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+whether the Mac's results count, on the Mac's page | a Lab-owned Mac | the lab itself | any | -
+whether the Mac's results count, on the Mac's page | a Volunteer's Mac | Admin | any | 303 to /macs
+whether the Mac's results count, on the Mac's page | a Volunteer's Mac | Maintainer | any | 303 to /macs
+whether the Mac's results count, on the Mac's page | a Volunteer's Mac | M team member | any | 404 Not found · Omarchy Mac Lab
+whether the Mac's results count, on the Mac's page | a Volunteer's Mac | the Mac's Volunteer | any | 404 Not found · Omarchy Mac Lab
+whether the Mac's results count, on the Mac's page | a Volunteer's Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+whether the Mac's results count, on the Mac's page | a Volunteer's Mac | the lab itself | any | -
+the Mac's handle | a Lab-owned Mac | Admin | any | 303 to /macs
+the Mac's handle | a Lab-owned Mac | Maintainer | any | 303 to /macs
+the Mac's handle | a Lab-owned Mac | M team member | any | 404 Not found · Omarchy Mac Lab
+the Mac's handle | a Lab-owned Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the Mac's handle | a Lab-owned Mac | the lab itself | any | -
+the Mac's handle | a Volunteer's Mac | Admin | any | 303 to /macs
+the Mac's handle | a Volunteer's Mac | Maintainer | any | 303 to /macs
+the Mac's handle | a Volunteer's Mac | M team member | any | 404 Not found · Omarchy Mac Lab
+the Mac's handle | a Volunteer's Mac | the Mac's Volunteer | any | 404 Not found · Omarchy Mac Lab
+the Mac's handle | a Volunteer's Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the Mac's handle | a Volunteer's Mac | the lab itself | any | -
+a Pause | a Lab-owned Mac | Admin | any | 404 Not found · Omarchy Mac Lab
+a Pause | a Lab-owned Mac | Maintainer | any | 404 Not found · Omarchy Mac Lab
+a Pause | a Lab-owned Mac | M team member | any | 404 Not found · Omarchy Mac Lab
+a Pause | a Lab-owned Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+a Pause | a Lab-owned Mac | the lab itself | any | -
+a Pause | a Volunteer's Mac | Admin | any | 404 Not found · Omarchy Mac Lab
+a Pause | a Volunteer's Mac | Maintainer | any | 404 Not found · Omarchy Mac Lab
+a Pause | a Volunteer's Mac | M team member | any | 404 Not found · Omarchy Mac Lab
+a Pause | a Volunteer's Mac | the Mac's Volunteer | any | 303 to /my-macs#mac-MAC
+a Pause | a Volunteer's Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+a Pause | a Volunteer's Mac | the lab itself | any | -
+the end of a Pause | a Lab-owned Mac | Admin | any | 404 Not found · Omarchy Mac Lab
+the end of a Pause | a Lab-owned Mac | Maintainer | any | 404 Not found · Omarchy Mac Lab
+the end of a Pause | a Lab-owned Mac | M team member | any | 404 Not found · Omarchy Mac Lab
+the end of a Pause | a Lab-owned Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the end of a Pause | a Lab-owned Mac | the lab itself | any | -
+the end of a Pause | a Volunteer's Mac | Admin | any | 404 Not found · Omarchy Mac Lab
+the end of a Pause | a Volunteer's Mac | Maintainer | any | 404 Not found · Omarchy Mac Lab
+the end of a Pause | a Volunteer's Mac | M team member | any | 404 Not found · Omarchy Mac Lab
+the end of a Pause | a Volunteer's Mac | the Mac's Volunteer | any | 409 No Pause taken on the site holds this Mac. The site undoes only what it took: what was set on the Mac is changed on the Mac.
+the end of a Pause | a Volunteer's Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the end of a Pause | a Volunteer's Mac | the lab itself | any | -
+a Limit | a Lab-owned Mac | Admin | any | 404 Not found · Omarchy Mac Lab
+a Limit | a Lab-owned Mac | Maintainer | any | 404 Not found · Omarchy Mac Lab
+a Limit | a Lab-owned Mac | M team member | any | 404 Not found · Omarchy Mac Lab
+a Limit | a Lab-owned Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+a Limit | a Lab-owned Mac | the lab itself | any | -
+a Limit | a Volunteer's Mac | Admin | any | 404 Not found · Omarchy Mac Lab
+a Limit | a Volunteer's Mac | Maintainer | any | 404 Not found · Omarchy Mac Lab
+a Limit | a Volunteer's Mac | M team member | any | 404 Not found · Omarchy Mac Lab
+a Limit | a Volunteer's Mac | the Mac's Volunteer | any | 303 to /my-macs#mac-MAC
+a Limit | a Volunteer's Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+a Limit | a Volunteer's Mac | the lab itself | any | -
+the end of a Limit | a Lab-owned Mac | Admin | any | 404 Not found · Omarchy Mac Lab
+the end of a Limit | a Lab-owned Mac | Maintainer | any | 404 Not found · Omarchy Mac Lab
+the end of a Limit | a Lab-owned Mac | M team member | any | 404 Not found · Omarchy Mac Lab
+the end of a Limit | a Lab-owned Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the end of a Limit | a Lab-owned Mac | the lab itself | any | -
+the end of a Limit | a Volunteer's Mac | Admin | any | 404 Not found · Omarchy Mac Lab
+the end of a Limit | a Volunteer's Mac | Maintainer | any | 404 Not found · Omarchy Mac Lab
+the end of a Limit | a Volunteer's Mac | M team member | any | 404 Not found · Omarchy Mac Lab
+the end of a Limit | a Volunteer's Mac | the Mac's Volunteer | any | 409 No Limit taken on the site holds this Mac. The site undoes only what it took: the Access level is raised on the Mac (sudo lab-agent access full).
+the end of a Limit | a Volunteer's Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the end of a Limit | a Volunteer's Mac | the lab itself | any | -
+the Mac's Availability window on My Macs | a Lab-owned Mac | Admin | any | 404 Not found · Omarchy Mac Lab
+the Mac's Availability window on My Macs | a Lab-owned Mac | Maintainer | any | 404 Not found · Omarchy Mac Lab
+the Mac's Availability window on My Macs | a Lab-owned Mac | M team member | any | 404 Not found · Omarchy Mac Lab
+the Mac's Availability window on My Macs | a Lab-owned Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the Mac's Availability window on My Macs | a Lab-owned Mac | the lab itself | any | -
+the Mac's Availability window on My Macs | a Volunteer's Mac | Admin | any | 404 Not found · Omarchy Mac Lab
+the Mac's Availability window on My Macs | a Volunteer's Mac | Maintainer | any | 404 Not found · Omarchy Mac Lab
+the Mac's Availability window on My Macs | a Volunteer's Mac | M team member | any | 404 Not found · Omarchy Mac Lab
+the Mac's Availability window on My Macs | a Volunteer's Mac | the Mac's Volunteer | any | 303 to /my-macs#mac-MAC
+the Mac's Availability window on My Macs | a Volunteer's Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the Mac's Availability window on My Macs | a Volunteer's Mac | the lab itself | any | -
+the Mac's macOS set-up | a Lab-owned Mac | Admin | any | 404 Not found · Omarchy Mac Lab
+the Mac's macOS set-up | a Lab-owned Mac | Maintainer | any | 404 Not found · Omarchy Mac Lab
+the Mac's macOS set-up | a Lab-owned Mac | M team member | any | 404 Not found · Omarchy Mac Lab
+the Mac's macOS set-up | a Lab-owned Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the Mac's macOS set-up | a Lab-owned Mac | the lab itself | any | -
+the Mac's macOS set-up | a Volunteer's Mac | Admin | any | 404 Not found · Omarchy Mac Lab
+the Mac's macOS set-up | a Volunteer's Mac | Maintainer | any | 404 Not found · Omarchy Mac Lab
+the Mac's macOS set-up | a Volunteer's Mac | M team member | any | 404 Not found · Omarchy Mac Lab
+the Mac's macOS set-up | a Volunteer's Mac | the Mac's Volunteer | any | 200
+the Mac's macOS set-up | a Volunteer's Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the Mac's macOS set-up | a Volunteer's Mac | the lab itself | any | -
+the Mac leaving the lab | a Lab-owned Mac | Admin | any | 404 Not found · Omarchy Mac Lab
+the Mac leaving the lab | a Lab-owned Mac | Maintainer | any | 404 Not found · Omarchy Mac Lab
+the Mac leaving the lab | a Lab-owned Mac | M team member | any | 404 Not found · Omarchy Mac Lab
+the Mac leaving the lab | a Lab-owned Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the Mac leaving the lab | a Lab-owned Mac | the lab itself | any | -
+the Mac leaving the lab | a Volunteer's Mac | Admin | any | 404 Not found · Omarchy Mac Lab
+the Mac leaving the lab | a Volunteer's Mac | Maintainer | any | 404 Not found · Omarchy Mac Lab
+the Mac leaving the lab | a Volunteer's Mac | M team member | any | 404 Not found · Omarchy Mac Lab
+the Mac leaving the lab | a Volunteer's Mac | the Mac's Volunteer | any | 303 to /my-macs
+the Mac leaving the lab | a Volunteer's Mac | another Volunteer | any | 404 Not found · Omarchy Mac Lab
+the Mac leaving the lab | a Volunteer's Mac | the lab itself | any | -
+the fleet | a Lab-owned Mac | Admin | any | 200 with it
+the fleet | a Lab-owned Mac | Maintainer | any | 200 with it
+the fleet | a Lab-owned Mac | M team member | any | 200 with it
+the fleet | a Lab-owned Mac | another Volunteer | any | 200 without it
+the fleet | a Lab-owned Mac | the lab itself | any | -
+the fleet | a Volunteer's Mac | Admin | any | 200 with it
+the fleet | a Volunteer's Mac | Maintainer | any | 200 with it
+the fleet | a Volunteer's Mac | M team member | any | 200 with it
+the fleet | a Volunteer's Mac | the Mac's Volunteer | any | 200 with it
+the fleet | a Volunteer's Mac | another Volunteer | any | 200 without it
+the fleet | a Volunteer's Mac | the lab itself | any | -
+the jobs | a Lab-owned Mac | Admin | any | 200 with it
+the jobs | a Lab-owned Mac | Maintainer | any | 200 with it
+the jobs | a Lab-owned Mac | M team member | any | 200 with it
+the jobs | a Lab-owned Mac | another Volunteer | any | 200 without it
+the jobs | a Lab-owned Mac | the lab itself | any | -
+the jobs | a Volunteer's Mac | Admin | any | 200 with it
+the jobs | a Volunteer's Mac | Maintainer | any | 200 with it
+the jobs | a Volunteer's Mac | M team member | any | 200 with it
+the jobs | a Volunteer's Mac | the Mac's Volunteer | any | 200 with it
+the jobs | a Volunteer's Mac | another Volunteer | any | 200 without it
+the jobs | a Volunteer's Mac | the lab itself | any | -
+the Mac | a Lab-owned Mac | Admin | any | 200
+the Mac | a Lab-owned Mac | Maintainer | any | 200
+the Mac | a Lab-owned Mac | M team member | any | 200
+the Mac | a Lab-owned Mac | another Volunteer | any | 404 no device "MAC"
+the Mac | a Lab-owned Mac | the lab itself | any | -
+the Mac | a Volunteer's Mac | Admin | any | 200
+the Mac | a Volunteer's Mac | Maintainer | any | 200
+the Mac | a Volunteer's Mac | M team member | any | 200
+the Mac | a Volunteer's Mac | the Mac's Volunteer | any | 200
+the Mac | a Volunteer's Mac | another Volunteer | any | 404 no device "MAC"
+the Mac | a Volunteer's Mac | the lab itself | any | -
+the Mac's Leases | a Lab-owned Mac | Admin | any | 200
+the Mac's Leases | a Lab-owned Mac | Maintainer | any | 200
+the Mac's Leases | a Lab-owned Mac | M team member | any | 200
+the Mac's Leases | a Lab-owned Mac | another Volunteer | any | 404 no device "MAC"
+the Mac's Leases | a Lab-owned Mac | the lab itself | any | -
+the Mac's Leases | a Volunteer's Mac | Admin | any | 200
+the Mac's Leases | a Volunteer's Mac | Maintainer | any | 200
+the Mac's Leases | a Volunteer's Mac | M team member | any | 200
+the Mac's Leases | a Volunteer's Mac | the Mac's Volunteer | any | 200
+the Mac's Leases | a Volunteer's Mac | another Volunteer | any | 404 no device "MAC"
+the Mac's Leases | a Volunteer's Mac | the lab itself | any | -
+the Mac's port | a Lab-owned Mac | Admin | any | 200
+the Mac's port | a Lab-owned Mac | Maintainer | any | 200
+the Mac's port | a Lab-owned Mac | M team member | any | 200
+the Mac's port | a Lab-owned Mac | another Volunteer | any | 404 no device "MAC"
+the Mac's port | a Lab-owned Mac | the lab itself | any | -
+the Mac's port | a Volunteer's Mac | Admin | any | 200
+the Mac's port | a Volunteer's Mac | Maintainer | any | 200
+the Mac's port | a Volunteer's Mac | M team member | any | 200
+the Mac's port | a Volunteer's Mac | the Mac's Volunteer | any | 200
+the Mac's port | a Volunteer's Mac | another Volunteer | any | 404 no device "MAC"
+the Mac's port | a Volunteer's Mac | the lab itself | any | -
+the Mac's last screen | a Lab-owned Mac | Admin | any | 404 no screen captured for MAC yet
+the Mac's last screen | a Lab-owned Mac | Maintainer | any | 404 no screen captured for MAC yet
+the Mac's last screen | a Lab-owned Mac | M team member | free | 409 an M team member needs their own Lease on MAC for its screen or live journal: `lab lease MAC`
+the Mac's last screen | a Lab-owned Mac | M team member | own Lease | 404 no screen captured for MAC yet
+the Mac's last screen | a Lab-owned Mac | M team member | another's Lease | 409 an M team member needs their own Lease on MAC for its screen or live journal: `lab lease MAC`
+the Mac's last screen | a Lab-owned Mac | another Volunteer | any | 404 no device "MAC"
+the Mac's last screen | a Lab-owned Mac | the lab itself | any | -
+the Mac's last screen | a Volunteer's Mac | Admin | any | 404 no screen captured for MAC yet
+the Mac's last screen | a Volunteer's Mac | Maintainer | any | 404 no screen captured for MAC yet
+the Mac's last screen | a Volunteer's Mac | M team member | free | 409 an M team member needs their own Lease on MAC for its screen or live journal: `lab lease MAC`
+the Mac's last screen | a Volunteer's Mac | M team member | own Lease | 404 no screen captured for MAC yet
+the Mac's last screen | a Volunteer's Mac | M team member | another's Lease | 409 an M team member needs their own Lease on MAC for its screen or live journal: `lab lease MAC`
+the Mac's last screen | a Volunteer's Mac | the Mac's Volunteer | any | 404 no screen captured for MAC yet
+the Mac's last screen | a Volunteer's Mac | another Volunteer | any | 404 no device "MAC"
+the Mac's last screen | a Volunteer's Mac | the lab itself | any | -
+the Mac's kept screens | a Lab-owned Mac | Admin | any | 200
+the Mac's kept screens | a Lab-owned Mac | Maintainer | any | 200
+the Mac's kept screens | a Lab-owned Mac | M team member | free | 409 an M team member needs their own Lease on MAC for its screen or live journal: `lab lease MAC`
+the Mac's kept screens | a Lab-owned Mac | M team member | own Lease | 200
+the Mac's kept screens | a Lab-owned Mac | M team member | another's Lease | 409 an M team member needs their own Lease on MAC for its screen or live journal: `lab lease MAC`
+the Mac's kept screens | a Lab-owned Mac | another Volunteer | any | 404 no device "MAC"
+the Mac's kept screens | a Lab-owned Mac | the lab itself | any | -
+the Mac's kept screens | a Volunteer's Mac | Admin | any | 200
+the Mac's kept screens | a Volunteer's Mac | Maintainer | any | 200
+the Mac's kept screens | a Volunteer's Mac | M team member | free | 409 an M team member needs their own Lease on MAC for its screen or live journal: `lab lease MAC`
+the Mac's kept screens | a Volunteer's Mac | M team member | own Lease | 200
+the Mac's kept screens | a Volunteer's Mac | M team member | another's Lease | 409 an M team member needs their own Lease on MAC for its screen or live journal: `lab lease MAC`
+the Mac's kept screens | a Volunteer's Mac | the Mac's Volunteer | any | 200
+the Mac's kept screens | a Volunteer's Mac | another Volunteer | any | 404 no device "MAC"
+the Mac's kept screens | a Volunteer's Mac | the lab itself | any | -
+the Mac's Audit log | a Lab-owned Mac | Admin | any | 200
+the Mac's Audit log | a Lab-owned Mac | Maintainer | any | 200
+the Mac's Audit log | a Lab-owned Mac | M team member | any | 403 @grace is an M team member; the Audit log is for Maintainers and the Mac's Volunteer
+the Mac's Audit log | a Lab-owned Mac | another Volunteer | any | 404 no device "MAC"
+the Mac's Audit log | a Lab-owned Mac | the lab itself | any | -
+the Mac's Audit log | a Volunteer's Mac | Admin | any | 200
+the Mac's Audit log | a Volunteer's Mac | Maintainer | any | 200
+the Mac's Audit log | a Volunteer's Mac | M team member | any | 403 @grace is an M team member; the Audit log is for Maintainers and the Mac's Volunteer
+the Mac's Audit log | a Volunteer's Mac | the Mac's Volunteer | any | 200
+the Mac's Audit log | a Volunteer's Mac | another Volunteer | any | 404 no device "MAC"
+the Mac's Audit log | a Volunteer's Mac | the lab itself | any | -
+the Mac's lab exec lines | a Lab-owned Mac | Admin | any | 200
+the Mac's lab exec lines | a Lab-owned Mac | Maintainer | any | 200
+the Mac's lab exec lines | a Lab-owned Mac | M team member | any | 200
+the Mac's lab exec lines | a Lab-owned Mac | another Volunteer | any | 404 no device "MAC"
+the Mac's lab exec lines | a Lab-owned Mac | the lab itself | any | -
+the Mac's lab exec lines | a Volunteer's Mac | Admin | any | 200
+the Mac's lab exec lines | a Volunteer's Mac | Maintainer | any | 200
+the Mac's lab exec lines | a Volunteer's Mac | M team member | any | 200
+the Mac's lab exec lines | a Volunteer's Mac | the Mac's Volunteer | any | 200
+the Mac's lab exec lines | a Volunteer's Mac | another Volunteer | any | 404 no device "MAC"
+the Mac's lab exec lines | a Volunteer's Mac | the lab itself | any | -
+the Mac's macOS side | a Lab-owned Mac | Admin | any | 200
+the Mac's macOS side | a Lab-owned Mac | Maintainer | any | 200
+the Mac's macOS side | a Lab-owned Mac | M team member | any | 403 @grace is an M team member; this needs a Maintainer
+the Mac's macOS side | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this needs a Maintainer
+the Mac's macOS side | a Lab-owned Mac | the lab itself | any | -
+the Mac's macOS side | a Volunteer's Mac | Admin | any | 200
+the Mac's macOS side | a Volunteer's Mac | Maintainer | any | 200
+the Mac's macOS side | a Volunteer's Mac | M team member | any | 403 @grace is an M team member; this needs a Maintainer
+the Mac's macOS side | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this needs a Maintainer
+the Mac's macOS side | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this needs a Maintainer
+the Mac's macOS side | a Volunteer's Mac | the lab itself | any | -
+the Mac's macOS runs | a Lab-owned Mac | Admin | any | 404 no macOS run for MAC
+the Mac's macOS runs | a Lab-owned Mac | Maintainer | any | 404 no macOS run for MAC
+the Mac's macOS runs | a Lab-owned Mac | M team member | any | 403 @grace is an M team member; this needs a Maintainer
+the Mac's macOS runs | a Lab-owned Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this needs a Maintainer
+the Mac's macOS runs | a Lab-owned Mac | the lab itself | any | -
+the Mac's macOS runs | a Volunteer's Mac | Admin | any | 404 no macOS run for MAC
+the Mac's macOS runs | a Volunteer's Mac | Maintainer | any | 404 no macOS run for MAC
+the Mac's macOS runs | a Volunteer's Mac | M team member | any | 403 @grace is an M team member; this needs a Maintainer
+the Mac's macOS runs | a Volunteer's Mac | the Mac's Volunteer | any | 403 @linus lends a Mac and sees their own Macs; this needs a Maintainer
+the Mac's macOS runs | a Volunteer's Mac | another Volunteer | any | 403 @vera lends a Mac and sees their own Macs; this needs a Maintainer
+the Mac's macOS runs | a Volunteer's Mac | the lab itself | any | -
+their own job | a Lab-owned Mac | Admin | any | 200
+their own job | a Lab-owned Mac | Maintainer | any | 200
+their own job | a Lab-owned Mac | M team member | any | 200
+their own job | a Lab-owned Mac | another Volunteer | any | 404 no job JOB
+their own job | a Lab-owned Mac | the lab itself | any | -
+their own job | a Volunteer's Mac | Admin | any | 200
+their own job | a Volunteer's Mac | Maintainer | any | 200
+their own job | a Volunteer's Mac | M team member | any | 200
+their own job | a Volunteer's Mac | the Mac's Volunteer | any | 200
+their own job | a Volunteer's Mac | another Volunteer | any | 404 no job JOB
+their own job | a Volunteer's Mac | the lab itself | any | -
+another person's job | a Lab-owned Mac | Admin | any | 200
+another person's job | a Lab-owned Mac | Maintainer | any | 200
+another person's job | a Lab-owned Mac | M team member | any | 200
+another person's job | a Lab-owned Mac | another Volunteer | any | 404 no job JOB
+another person's job | a Lab-owned Mac | the lab itself | any | -
+another person's job | a Volunteer's Mac | Admin | any | 200
+another person's job | a Volunteer's Mac | Maintainer | any | 200
+another person's job | a Volunteer's Mac | M team member | any | 200
+another person's job | a Volunteer's Mac | the Mac's Volunteer | any | 200
+another person's job | a Volunteer's Mac | another Volunteer | any | 404 no job JOB
+another person's job | a Volunteer's Mac | the lab itself | any | -
+the files of another person's job | a Lab-owned Mac | Admin | any | 404 404 page not found
+the files of another person's job | a Lab-owned Mac | Maintainer | any | 404 404 page not found
+the files of another person's job | a Lab-owned Mac | M team member | any | 404 404 page not found
+the files of another person's job | a Lab-owned Mac | another Volunteer | any | 404 no job JOB
+the files of another person's job | a Lab-owned Mac | the lab itself | any | -
+the files of another person's job | a Volunteer's Mac | Admin | any | 404 404 page not found
+the files of another person's job | a Volunteer's Mac | Maintainer | any | 404 404 page not found
+the files of another person's job | a Volunteer's Mac | M team member | any | 404 404 page not found
+the files of another person's job | a Volunteer's Mac | the Mac's Volunteer | any | 404 404 page not found
+the files of another person's job | a Volunteer's Mac | another Volunteer | any | 404 no job JOB
+the files of another person's job | a Volunteer's Mac | the lab itself | any | -
+the wait for another person's job | a Lab-owned Mac | Admin | any | 200
+the wait for another person's job | a Lab-owned Mac | Maintainer | any | 200
+the wait for another person's job | a Lab-owned Mac | M team member | any | 200
+the wait for another person's job | a Lab-owned Mac | another Volunteer | any | 404 no job JOB
+the wait for another person's job | a Lab-owned Mac | the lab itself | any | -
+the wait for another person's job | a Volunteer's Mac | Admin | any | 200
+the wait for another person's job | a Volunteer's Mac | Maintainer | any | 200
+the wait for another person's job | a Volunteer's Mac | M team member | any | 200
+the wait for another person's job | a Volunteer's Mac | the Mac's Volunteer | any | 200
+the wait for another person's job | a Volunteer's Mac | another Volunteer | any | 404 no job JOB
+the wait for another person's job | a Volunteer's Mac | the lab itself | any | -

@@ -53,6 +53,12 @@ func (l *lab) addMaintainer(_, name string) testMaintainer {
 	return m
 }
 
+// admin is the harness labd's Admin, with a Lab token.
+func (l *lab) admin() testMaintainer {
+	l.t.Helper()
+	return l.addMaintainer("", harnessAdmin)
+}
+
 // removeMaintainer takes the Maintainer role from name.
 func (l *lab) removeMaintainer(name string) {
 	l.t.Helper()

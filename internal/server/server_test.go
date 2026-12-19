@@ -111,10 +111,14 @@ func (l *lab) client() *http.Client {
 }
 
 // harnessMaintainer is the first Maintainer of every harness labd, and
-// harnessToken its token: the one l.get and l.post send.
+// harnessToken its token: the one l.get and l.post send. ada is a plain
+// Maintainer, whatever her token is called. harnessAdmin is the Admin the
+// harness's configuration names: a person of the lab once a test asks for
+// her (l.admin), so a test that means an Admin says so.
 const (
 	harnessMaintainer = "ada"
 	harnessToken      = "lab_admin"
+	harnessAdmin      = "hedy"
 )
 
 // logBuf collects labd's log so tests can read what it recorded.
@@ -298,6 +302,7 @@ func newLabWith(t *testing.T, c labConfig) *lab {
 		cfg.OMT, cfg.OMTPublish = true, true
 		sim.OMTReport = func(kernel string) []byte { return labReport(t, name, kernel, l.reportChange) }
 	}
+	cfg.Admins = []int64{testAccount(harnessAdmin)}
 	if c.config != nil {
 		c.config(&cfg)
 	}
