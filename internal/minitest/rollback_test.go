@@ -477,7 +477,7 @@ func TestRollbackToABuildFromBeforeHoldsGoesOnOnceTheAutoDeployIsStopped(t *test
 		t.Fatalf("the mini runs %q (loaded %v)\n%s", m.current(), m.loaded(), out)
 	}
 	got := o.told()
-	if len(got) != 2 || !strings.Contains(got[1], next+" is held, but "+old+" is from before versions were held: its own auto-deploy reads no hold, and takes "+next+" again when it next runs. To keep "+old+", keep the auto-deploy stopped: sudo launchctl bootout system/"+autoDeployLabel) || strings.Contains(got[1], "does not take it again") {
+	if len(got) != 2 || !strings.Contains(got[1], next+" is held, but "+old+" is from before versions were held: its own auto-deploy and Maintenance run read no hold, and take "+next+" again when they next run. To keep "+old+", keep the auto-deploy stopped (a restart of the mini or the set-up starts it again): sudo launchctl bootout system/"+autoDeployLabel) || strings.Contains(got[1], "does not take it again") {
 		t.Errorf("\"Agents\" was told %q", got)
 	}
 	if holds := m.holds(); !strings.Contains(holds, next+" is held") {
@@ -519,6 +519,40 @@ func TestARollbackCutOffOnItsWayBackLeavesThingsAsTheyWere(t *testing.T) {
 	}
 	if holds := m.holds(); !strings.Contains(holds, noHold) {
 		t.Errorf("the holds after it:\n%s", holds)
+	}
+	if exists(m.path("usr/local/lab/.deploying")) {
+		t.Error("the Deploy's lock was left behind")
+	}
+}
+
+// A stop that comes between the two databases' going back, on the way back
+// over a release that says "No way back.", does not leave one of each: both
+// are as that release had them, and it runs again.
+func TestAStopBetweenTheDatabasesGoingBackLeavesBothAsTheyWere(t *testing.T) {
+	m, o, _, old, mark := marked(t)
+	m.sql("reports.db", "INSERT INTO seen VALUES('after')")
+	m.unwell(old)
+	// The copies this Deploy made are renamed back, labd.db first.
+	write(t, m.bin+"/as-lab", `#!/bin/bash
+echo "as-lab $*" >> "$STUB_LOG"
+if [[ "$*" == *" into-place "*"/before-deploy/`+old+`/labd.db "* ]]; then
+  `+waitsThere+`
+fi
+exec "$@"
+`, 0o755)
+
+	out, code := m.stoppedThere("--rollback", old)
+
+	if code != 1 || m.current() != mark || !m.loaded() {
+		t.Fatalf("exit %d; the mini runs %q (loaded %v), not %s\n%s", code, m.current(), m.loaded(), mark, out)
+	}
+	for _, db := range []string{"labd.db", "reports.db"} {
+		if got := m.sql(db, "SELECT group_concat(what, ', ') FROM seen"); got != "before, after" {
+			t.Errorf("%s holds %q, want what %s had\n%s", db, got, mark, out)
+		}
+	}
+	if got := o.told(); len(got) != 2 || !strings.Contains(got[1], mark+" is back and answers. The databases are as "+mark+" had them.") {
+		t.Errorf("\"Agents\" was told %q\n%s", got, out)
 	}
 	if exists(m.path("usr/local/lab/.deploying")) {
 		t.Error("the Deploy's lock was left behind")

@@ -414,7 +414,7 @@ func TestAFailedCheckOverABuildFromBeforeHoldsSaysItsAutoDeployReadsNone(t *test
 	out := m.refused("deploy", "--from", r.from(bad), bad)
 
 	got := o.told()
-	if len(got) != 2 || !strings.Contains(got[1], bad+" is held, but "+good+" is from before versions were held: its own auto-deploy reads no hold, and takes "+bad+" again when it next runs") || strings.Contains(got[1], "does not take it again") {
+	if len(got) != 2 || !strings.Contains(got[1], bad+" is held, but "+good+" is from before versions were held: its own auto-deploy and Maintenance run read no hold, and take "+bad+" again when they next run. To keep "+good+", keep the auto-deploy stopped (a restart of the mini or the set-up starts it again): sudo launchctl bootout system/"+autoDeployLabel) || strings.Contains(got[1], "does not take it again") {
 		t.Errorf("\"Agents\" was told %q\n%s", got, out)
 	}
 	if holds := m.holds(); !strings.Contains(holds, bad+" is held") {

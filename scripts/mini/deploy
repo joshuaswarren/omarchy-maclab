@@ -218,8 +218,9 @@ unpacked_goes() {
   fi
 }
 
-# reads_no_hold TAG: the build of TAG has an auto-deploy from before
-# versions were held, which takes a held version like any other release.
+# reads_no_hold TAG: the build of TAG is from before versions were held:
+# its auto-deploy takes a held version like any other release, and so does
+# its Maintenance run.
 # shellcheck disable=SC2317,SC2329
 reads_no_hold() {
   local theirs="$LAB_BUILDS/$1/scripts/mini/auto-deploy"
@@ -239,7 +240,7 @@ holding() {
   if [[ -z $3 ]]; then
     echo " $1 is held: once a build runs, its auto-deploy does not take $1 until the hold is cleared (sudo scripts/mini/deploy --clear-hold $1)."
   elif reads_no_hold "$3"; then
-    echo " $1 is held, but $3 is from before versions were held: its own auto-deploy reads no hold, and takes $1 again when it next runs. To keep $3, keep the auto-deploy stopped: sudo launchctl bootout system/$AUTO_DEPLOY_LABEL"
+    echo " $1 is held, but $3 is from before versions were held: its own auto-deploy and Maintenance run read no hold, and take $1 again when they next run. To keep $3, keep the auto-deploy stopped (a restart of the mini or the set-up starts it again): sudo launchctl bootout system/$AUTO_DEPLOY_LABEL"
   else
     echo " $1 is held: the auto-deploy does not take it again until the hold is cleared ($(clears_hold "$1")). It takes a newer release as usual."
   fi
