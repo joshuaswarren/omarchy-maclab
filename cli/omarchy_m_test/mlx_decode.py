@@ -42,8 +42,10 @@ def _benchmark(ctx: Context) -> dict:
     if not isinstance(digest, str) or len(digest) < 8:
         return _result("fail", [f"{shown}: no ids_sha256_16 in its result"])
     evidence = [
-        f"{shown}: {rate} tok/s median over {payload.get('tokens', 64)} tokens, "
-        f"ids_sha256_16={digest}, {payload.get('calls', 3)} calls",
+        (
+            f"{shown}: {rate} tok/s median over {payload.get('tokens', 64)} tokens, "
+            f"ids_sha256_16={digest}, {payload.get('calls', 3)} calls"
+        ),
     ]
     return {
         **_result("pass", evidence),

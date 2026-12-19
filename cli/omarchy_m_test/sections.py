@@ -12,9 +12,24 @@ is skipped as timed out. A timeout never fails a check or the run.
 
 from __future__ import annotations
 
-from typing import Callable
+from collections.abc import Callable
 
-from . import benchmarks, camera, checks, compute, engines, mlx_decode, ports, power, sensors, sleep, storage, thermal, touchid, video
+from . import (
+    benchmarks,
+    camera,
+    checks,
+    compute,
+    engines,
+    mlx_decode,
+    ports,
+    power,
+    sensors,
+    sleep,
+    storage,
+    thermal,
+    touchid,
+    video,
+)
 from .host import TimedOut
 from .session import Context, Section
 
