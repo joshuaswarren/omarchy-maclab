@@ -13,7 +13,6 @@ The code began as [maclab](https://github.com/chriskearney/maclab) by Chris Kear
 | `installer/`, `release/` | the install line's script and the release build |
 | `deploy/`, `scripts/` | what is installed on the lab's server, and what is run |
 | `docs/` | decisions (`adr/`), the spec (`spec/`), acceptance records (`acceptance/`), guides, history |
-| `site/` | the Rails site the Go port is checked against; it goes when the port passes |
 | `GLOSSARY.md` | the words the lab uses |
 
 `scripts/ci-local` runs what the tests workflow runs.

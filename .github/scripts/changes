@@ -3,20 +3,21 @@
 # $GITHUB_OUTPUT, from the files changed since BASE. With no BASE (a push to
 # main, a tag, the nightly run) everything runs.
 #
-#   go       anything but cli/, site/, docs/ and Markdown
+#   go       anything but cli/, docs/ and Markdown
 #   scripts  scripts/, deploy/, tools/, release/, cmd/ (the suites build their
 #            binaries), the suites themselves, go.mod or this workflow
+#   import   internal/oldsite/, the golden reports its corpus is made of,
+#            go.mod or this workflow, for the import against a real Postgres
 #   cli      cli/, for omarchy-m-test against labd
-#   site     site/, the port's packages it is compared with, the parity gate
 set -euo pipefail
 base="${1:-}"
 if [[ -z "$base" ]]; then
-  printf '%s=true\n' go scripts site cli
+  printf '%s=true\n' go scripts import cli
   exit 0
 fi
 files=$(git diff --name-only "$base"...HEAD)
 any() { grep -Eq "$1" <<<"$files" && echo true || echo false; }
-echo "go=$(grep -Evq '^(cli/|site/|docs/)|\.md$' <<<"$files" && echo true || echo false)"
+echo "go=$(grep -Evq '^(cli/|docs/)|\.md$' <<<"$files" && echo true || echo false)"
 echo "scripts=$(any '^(scripts/|deploy/|tools/|release/|cmd/|internal/(minitest|cutovertest|carrytest|cloudtest)/|go\.(mod|sum)$|\.github/)')"
-echo "site=$(any '^(site/|internal/(reports|oldsite|server)/|scripts/parity-gate$|go\.(mod|sum)$|\.github/)')"
+echo "import=$(any '^(internal/oldsite/|schema/golden/|go\.(mod|sum)$|\.github/)')"
 echo "cli=$(any '^cli/')"

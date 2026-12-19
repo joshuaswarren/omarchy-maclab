@@ -3,7 +3,7 @@
 #
 #   scripts/ci-local [--race] [--serial] [step ...]
 #
-# Steps: go scripts tools cli installer catalogue schema spec gpu site
+# Steps: go scripts tools cli installer catalogue schema spec gpu import
 # (default: all). go is the Linux lane's packages; scripts is the script
 # suites, which a pull request runs only when scripts/, deploy/, tools/,
 # release/, cmd/ or the suites change.
@@ -15,7 +15,7 @@
 set -uo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
-ALL=(go scripts tools cli installer catalogue schema spec gpu site)
+ALL=(go scripts tools cli installer catalogue schema spec gpu import)
 RACE=""
 SERIAL=0
 STEPS=()
@@ -72,8 +72,10 @@ linux() { [[ "$OS" == Linux ]]; }
 step_go() {
   run "go vet" go vet ./...
   run "go vet for linux/arm64" env GOOS=linux GOARCH=arm64 go vet ./...
+  # The Postgres the import's step is given is that step's alone: the steps
+  # run side by side, and its test makes its tables anew.
   # shellcheck disable=SC2086,SC2046
-  run "go test${RACE:+ -race}" away go test $RACE -timeout 30m $(.github/scripts/go-packages unit)
+  run "go test${RACE:+ -race}" away env -u LAB_TEST_POSTGRES go test $RACE -timeout 30m $(.github/scripts/go-packages unit)
   run "make all" make all
   run "omarchy-m-test against labd" in_dir cli away env OMARCHY_M_TEST_LABD="$PWD/bin/labd" OMARCHY_M_TEST_FAKE_GITHUB="$PWD/bin/fake-github" python3 -m unittest tests.test_lab_wire
   run "labd smoke on its own host" away bash .github/scripts/labd-smoke.sh bin
@@ -175,19 +177,11 @@ step_gpu() {
   fi
 }
 
-step_site() {
-  if have pg_isready && pg_isready -q 2>/dev/null && have ruby && [[ "$(ruby -e 'print RUBY_VERSION')" == "$(tr -d 'ruby-\n' < site/.ruby-version)" ]]; then
-    local parity="$LOGS/report-parity"
-    run "report parity: the port writes the corpus" away env REPORT_PARITY_DIR="$parity" go test -count=1 -run TestVerdictsAreTheOldSites ./internal/reports
-    run "Rails: prepare the test database" in_dir site env RAILS_ENV=test bin/rails db:test:prepare
-    local pages="$LOGS/page-parity"
-    run "page parity: the port writes the seeded corpus" away env PAGE_PARITY_DIR="$pages" go test -count=1 -run TestTheCountsAreTheOldSites ./internal/reports
-    run "Rails: tests" in_dir site env RAILS_ENV=test REPORT_PARITY_DIR="$parity" PAGE_PARITY_DIR="$pages" bin/rails test
-    run "report parity: the port and the site agree" away env REPORT_PARITY_VERDICTS="$parity/rails-verdicts.jsonl" go test -count=1 -run TestVerdictsAreTheOldSites ./internal/reports
-    run "page parity: the port and the site count alike" away env PAGE_PARITY_AGGREGATION="$pages/rails-aggregation.json" go test -count=1 -run TestTheCountsAreTheOldSites ./internal/reports
-    run "page parity: the port's pages pin what the site's pin, and its exports are the site's" away env PAGE_PARITY_DIR="$pages" go test -count=1 -run 'TestThePagesPinWhatTheOldSitesPin|TestTheExportsAreTheOldSites' ./internal/server
+step_import() {
+  if [[ -n "${LAB_TEST_POSTGRES:-}" ]]; then
+    run "the import reads the tables the committed SQL makes" away go test -count=1 -run '^TestTheReaderReadsARealPostgres$' ./internal/oldsite/pg
   else
-    skip "Rails reference" "needs Postgres running and Ruby $(tr -d 'ruby-\n' < site/.ruby-version)"
+    skip "the import against a real Postgres" "needs LAB_TEST_POSTGRES: a throwaway database on this machine"
   fi
 }
 
