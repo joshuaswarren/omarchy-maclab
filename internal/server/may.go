@@ -197,10 +197,12 @@ var (
 	toBuild      = act{kind: buildAct}
 	toAddFiles   = act{kind: agentUploadAct}
 	toReadConfig = act{kind: configAct}
-	// toControlOwnMac is the Volunteer's controls of a Mac they lend, and
-	// toMarkCounted a Volunteer's Mac marked Counted, or not.
-	toControlOwnMac = act{kind: ownMacAct}
-	toMarkCounted   = act{kind: countedAct}
+	// toControlOwnMac is the Volunteer's controls of a Mac they lend,
+	// toOverrideWindow what only an Admin changes of its window on the API
+	// and toMarkCounted a Volunteer's Mac marked Counted, or not.
+	toControlOwnMac  = act{kind: ownMacAct}
+	toOverrideWindow = act{kind: windowOverrideAct}
+	toMarkCounted    = act{kind: countedAct}
 )
 
 // toAskJob is a job as labd first hears of it, before it reads the rest:
@@ -271,10 +273,6 @@ func toUploadFor(build bool) act { return act{kind: uploadForAct, build: build} 
 func toChangeWindow(asAdmin bool, enrollment string, override *bool) act {
 	return act{kind: windowAct, asAdmin: asAdmin, enrollment: enrollment, override: override}
 }
-
-// toOverrideWindow is what only an Admin changes of a window on the API;
-// refusal is what anyone else is told.
-func toOverrideWindow(refusal string) act { return act{kind: windowOverrideAct, why: refusal} }
 
 // macActs is every route through which a person asks something of a Mac,
 // and the act its handler asks may about: a page that offers several is
@@ -477,7 +475,7 @@ func (s *Server) may(who actor, v *dev, a act) error {
 		// The Builder reads a Mac's kernel config whoever holds the Mac.
 	case windowOverrideAct:
 		if !who.Admin || who.Blocked {
-			return refuse(http.StatusForbidden, "%s", a.why)
+			return errNotTheirs
 		}
 	case countedAct:
 		if !who.isMaintainer() {

@@ -502,8 +502,8 @@ func (s *Server) hWindow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if c.Resume {
-		if err := s.may(actorFor(*p), v, toOverrideWindow("Clearing a site Pause on the API is an Admin override; Volunteers resume on My Macs.")); err != nil {
-			httpErr(w, statusOf(err), "%v", err)
+		if s.may(actorFor(*p), v, toOverrideWindow) != nil {
+			httpErr(w, http.StatusForbidden, "Clearing a site Pause on the API is an Admin override; Volunteers resume on My Macs.")
 			return
 		}
 		if c.Add != "" || c.Remove != "" || c.Replace || len(c.Rules) > 0 {
@@ -518,8 +518,8 @@ func (s *Server) hWindow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if c.Replace || len(c.Rules) > 0 {
-		if err := s.may(actorFor(*p), v, toOverrideWindow("Replacing the weekly schedule on the API is an Admin override.")); err != nil {
-			httpErr(w, statusOf(err), "%v", err)
+		if s.may(actorFor(*p), v, toOverrideWindow) != nil {
+			httpErr(w, http.StatusForbidden, "Replacing the weekly schedule on the API is an Admin override.")
 			return
 		}
 		if c.Remove != "" || (c.Add != "" && len(c.Rules) > 0) {
