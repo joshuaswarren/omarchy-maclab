@@ -311,7 +311,7 @@ type Server struct {
 	// in the Exec record and before its command is queued for the Mac.
 	execRecorded func()
 	// asked, which only a test sets, hears each question put to may.
-	asked atomic.Pointer[func(who actor, v *dev, kind actKind)]
+	asked atomic.Pointer[func(who actor, v *dev, a act)]
 
 	// bg tracks Server's background goroutines so Wait can drain them once
 	// ctx is cancelled.

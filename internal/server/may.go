@@ -358,7 +358,7 @@ var (
 // no Mac of the name asked for. The caller does not hold v.mu.
 func (s *Server) may(who actor, v *dev, a act) error {
 	if heard := s.asked.Load(); heard != nil {
-		(*heard)(who, v, a.kind)
+		(*heard)(who, v, a)
 	}
 	switch a.kind {
 	case execHeldAct:
@@ -496,7 +496,7 @@ func (s *Server) may(who actor, v *dev, a act) error {
 // by a caller that holds v.mu.
 func (s *Server) mayLocked(who actor, v *dev, a act) error {
 	if heard := s.asked.Load(); heard != nil {
-		(*heard)(who, v, a.kind)
+		(*heard)(who, v, a)
 	}
 	return s.underLock(who, v, a)
 }

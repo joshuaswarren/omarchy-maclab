@@ -151,6 +151,9 @@ type wmHeard struct {
 	serving  string // the pattern of the request being served
 	mac      *dev   // the Mac the requests ask about
 	asked    map[string]map[actKind]bool
+	// started is that may was asked about a job as the Mac's loop came to
+	// start it.
+	started bool
 }
 
 // hear has l's handler say which route serves each request, and labd's may
@@ -180,13 +183,16 @@ func (h *wmHeard) hear(l *signInLab) {
 		}()
 		served.ServeHTTP(w, r)
 	})
-	asked := func(who actor, v *dev, kind actKind) {
+	asked := func(who actor, v *dev, a act) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
+		if a.kind == jobAct && a.job != nil && v == h.mac {
+			h.started = true
+		}
 		// What the lab's own actors ask, and what is asked of another Mac
 		// on the way, is not the request's.
 		if h.serving != "" && who.lab == "" && (v == nil || h.mac == nil || v == h.mac) {
-			h.asked[h.serving][kind] = true
+			h.asked[h.serving][a.kind] = true
 		}
 	}
 	l.s.asked.Store(&asked)
@@ -216,11 +222,15 @@ var askedElsewhere = map[string]string{
 
 // askedTheirActs fails for a route registered with an act that the table
 // never asked through, or that served the table's requests without asking
-// may about that act.
+// may about that act; and when no job that came to its start asked may what
+// the routes that take a job ask.
 func (h *wmHeard) askedTheirActs(t *testing.T) {
 	t.Helper()
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if !h.started {
+		t.Errorf("no job asked may about %q as it started: the routes that take a job ask about it, and its start is the same question", jobAct)
+	}
 	for pattern, kind := range macActs {
 		asked, served := h.asked[pattern]
 		switch {
