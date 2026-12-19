@@ -25,9 +25,10 @@ var benchmarkNames = map[string][2]string{
 	"benchmark.h264-encode": {"H.264 encode", "ffmpeg, hardware encode of a 1080p test source"},
 	"benchmark.storage":     {"Storage", "fio, sequential read of a 1 GiB file with direct I/O; compared within one SSD capacity"},
 	"benchmark.ane":         {"Neural Engine", "omarchy-ane-smoke, runs of its small test program"},
+	"benchmark.mlx-decode":  {"MLX decode", "omarchy-mlx-maclab-smoke, 64-token pinned greedy decode (suite 1)"},
 }
 
-var unitWords = map[string]string{"points": "points", "fps": "frames/s", "MBps": "MB/s", "ops": "runs/s"}
+var unitWords = map[string]string{"points": "points", "fps": "frames/s", "MBps": "MB/s", "ops": "runs/s", "tok/s": "tok/s"}
 
 // UnitWords is a score's unit as a page says it.
 func UnitWords(unit string) string {

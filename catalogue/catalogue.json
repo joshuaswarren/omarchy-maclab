@@ -122,6 +122,7 @@
     "cpu.dvfs-ladder": "cpufreq",
     "engines.ane": "neural-engine",
     "benchmark.ane": "neural-engine",
+    "benchmark.mlx-decode": "gpu",
     "benchmark.h264-encode": "video-encoder",
     "benchmark.opengl": "gpu",
     "benchmark.vulkan": "gpu",

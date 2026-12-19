@@ -42,7 +42,7 @@ def timed_out(check_ids: tuple[str, ...], human_checks: tuple[str, ...], stopped
 
 
 def _benchmarks_and_engines(ctx: Context) -> list[dict]:
-    return [*benchmarks.run(ctx), *engines.run(ctx)]
+    return [*benchmarks.run(ctx), *engines.run(ctx), *mlx_decode.run(ctx)]
 
 
 APPLE: tuple[Section, ...] = (
