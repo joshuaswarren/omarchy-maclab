@@ -14,13 +14,12 @@ The interface under `internal/web/static` bundles these third-party files, which
 | `Inter-*.woff2` | [Inter](https://github.com/rsms/inter) 4.1 | SIL OFL 1.1, see `Inter-OFL.txt` beside them |
 | `omarchy-logo.svg`, `icon.png`, `icon.svg` | The Omarchy logo from [Omarchy](https://github.com/basecamp/omarchy) | MIT, below |
 
-## The test tool and the Rails reference
+## The test tool
 
 | Files | What | License |
 |---|---|---|
 | `cli/omarchy_m_test/vendor/omarchy-mac/` | The check scripts of [omarchy-mac](https://github.com/omacom/omarchy-mac); commit, adaptations and hashes in `ORIGIN` | MIT, Copyright (c) David Heinemeier Hansson, see `LICENSE` beside them |
 | `cli/omarchy_m_test/gl_spec/glprobe.py`, the tables in `cli/omarchy_m_test/gpu_spec.py`, the Neural Engine probe in `engines.py`, the discovery in `hwread.py`, `catalogue/macos-reference/j616s.json` | From [aurora-diag](https://github.com/aurora-silicon/aurora-diag): its probe, tables and macOS baseline | MIT, Copyright (c) 2026 Aurora Silicon, see `cli/omarchy_m_test/gl_spec/LICENSE-aurora-diag` |
-| `site/app/assets/fonts/JetBrainsMono-*.woff2` | [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) | SIL OFL 1.1, see `JetBrainsMono-OFL.txt` beside them |
 
 ## The benchmark programs
 

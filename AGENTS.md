@@ -1,6 +1,6 @@
 # omarchy-maclab
 
-Omarchy Mac Lab tests Omarchy on real Apple Silicon Macs and publishes what it finds. One repository holds it all: the lab's Go programs (`cmd/`, `internal/`), the `omarchy-m-test` command (`cli/`), the report schema (`schema/`), the feature catalogue (`catalogue/`), the installer and the release build. `site/` is the Rails site the Go port is checked against; it goes when the port passes. The spec is `docs/spec/spec.md`.
+Omarchy Mac Lab tests Omarchy on real Apple Silicon Macs and publishes what it finds. One repository holds it all: the lab's Go programs (`cmd/`, `internal/`), the `omarchy-m-test` command (`cli/`), the report schema (`schema/`), the feature catalogue (`catalogue/`), the installer and the release build. The spec is `docs/spec/spec.md`.
 
 ## Rules
 

@@ -452,8 +452,8 @@ func committedSQL(t testing.TB) string {
 	return string(text)
 }
 
-// The SQL file that fills CI's Postgres once site/ is gone is the corpus
-// every other import test reads.
+// The SQL file that fills CI's Postgres is the corpus every other import
+// test reads.
 func TestTheCommittedSQLIsTheCorpus(t *testing.T) {
 	want := corpusSQL(t)
 	if *update {
@@ -472,8 +472,7 @@ func TestTheCommittedSQLIsTheCorpus(t *testing.T) {
 
 // Against a real Postgres, as CI has one: LAB_TEST_POSTGRES is the address
 // of a throwaway database on this machine, which the test empties and
-// fills. With LAB_TEST_POSTGRES_SCHEMA=rails the three tables are the ones
-// Rails made from site/db/schema.rb and only the rows are loaded.
+// fills from the committed SQL.
 func TestTheReaderReadsARealPostgres(t *testing.T) {
 	address := os.Getenv("LAB_TEST_POSTGRES")
 	if address == "" {
@@ -486,11 +485,7 @@ func TestTheReaderReadsARealPostgres(t *testing.T) {
 	db := stdlib.OpenDB(*cfg)
 	defer db.Close()
 	ddl, rows, _ := strings.Cut(committedSQL(t), "-- rows\n")
-	if os.Getenv("LAB_TEST_POSTGRES_SCHEMA") == "rails" {
-		ddl = "TRUNCATE reports, tester_bindings, testers;\n"
-	} else {
-		ddl = "DROP TABLE IF EXISTS reports, tester_bindings, testers;\n" + ddl
-	}
+	ddl = "DROP TABLE IF EXISTS reports, tester_bindings, testers;\n" + ddl
 	for _, statement := range strings.SplitAfter(ddl+rows, ";\n") {
 		if strings.TrimSpace(statement) == "" || strings.HasPrefix(statement, "--") && !strings.Contains(statement, "\nCREATE") {
 			continue

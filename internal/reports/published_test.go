@@ -1211,15 +1211,9 @@ func TestThePublishedReportsAreReadFromReportsDBAlone(t *testing.T) {
 	}
 }
 
-// The copy the lab reads is the old site's file, as long as that is there.
-func TestTheKnownCandidateSetsAreTheOldSitesFile(t *testing.T) {
-	old, err := os.ReadFile(filepath.Join("..", "..", "site", "config", "candidate_sets.yml"))
-	if os.IsNotExist(err) {
-		t.Skip("the old site is gone")
-	}
-	if err != nil || string(old) != candidateSetsYAML {
-		t.Fatalf("candidate_sets.yml is not site/config/candidate_sets.yml (%v)", err)
-	}
+// The lab reads its candidate sets from its own file, and refuses a file of
+// another shape.
+func TestTheKnownCandidateSetsAreReadFromTheLabsFile(t *testing.T) {
 	if len(KnownSets()) < 6 || knownSetFor("4.0.0.alpha.quattro.r1790484851.g0052582276d9-1.362956774610001") != m1AirSet || knownSetFor("") != "" {
 		t.Errorf("%d known sets", len(KnownSets()))
 	}

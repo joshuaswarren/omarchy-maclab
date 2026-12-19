@@ -15,11 +15,11 @@ import (
 	"testing"
 )
 
-// The corpus both implementations judge. The old site's verdicts on it are
-// testdata/rails-verdicts.jsonl, as site/test/integration/report_parity_test.rb
-// writes them. With REPORT_PARITY_DIR set, the corpus is written there for
-// that test to read; with REPORT_PARITY_VERDICTS set, the verdicts compared
-// with are that file's, which is how CI holds the two side by side.
+// The corpus the old site judged too. Its verdicts on it are
+// testdata/rails-verdicts.jsonl, as the Rails site's own test wrote them
+// while it was in the repository. With REPORT_PARITY_DIR set, the corpus
+// and this port's verdicts are written there; with REPORT_PARITY_VERDICTS
+// set, the verdicts compared with are that file's.
 
 const railsVerdicts = "testdata/rails-verdicts.jsonl"
 
