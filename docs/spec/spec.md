@@ -704,7 +704,7 @@ Unchanged: the running agent, and `window`, `pause`, `open`, `notify`, `access`,
 | `cli/`, `schema/`, `catalogue/`, `installer/`, `release/` | as omarchy-m-testing has them |
 | `internal/web/` (`templates/`, `static/`) | labd's own pages, compiled into labd: the interface until the switch to the web (section 2), deleted in the clean-up after it. The report-deletion pages, which labd keeps, leave it for `internal/linkpages/` at the plan's step 1.1 |
 | `web/` | the lab's web (ADR 0007), a Next.js app: every page of the Lab address and of the Docs address. Not in the repository yet: the plan's Phase 2 brings it |
-| `api/openapi.yaml` | the contract between labd and the web: every route the web calls, held to labd by a Go test, the web's types generated from it. Not yet: the plan's step 1.2 |
+| `api/openapi.yaml` | the contract between labd and the web: every route the web calls, held to labd by a Go test, the web's types generated from it |
 | `docs/site/` | the Docs address's pages, as HTML article bodies. Not yet: the plan's Phase 4 |
 | `internal/reports/` | the ported site's rules: upload, signatures, aggregation, `reports.db` |
 | `deploy/` | what is installed on the mini: LaunchDaemon files, the tunnel's route file, the pin for `container` (the Homebrew tools carry none: decision S10) |
