@@ -41,22 +41,26 @@
 # keeps: steps 1 and 2 are left out, nothing is downloaded, and the rest is
 # the same Deploy, what it does to the databases included. A version the
 # mini keeps no build of is refused. When its check fails the version that
-# ran runs again, and the earlier build stays.
+# ran runs again, and the earlier build stays. It holds the version it went
+# back from, and goes back only when that hold can be written and is read:
+# a build from before versions were held has an auto-deploy that reads none,
+# and is refused while the auto-deploy runs.
 #
 # A held version is one the mini does not take by itself: the auto-deploy
-# and the Maintenance run pass it by, each saying why. --rollback holds the
-# version it went back from, and a Deploy whose check fails holds the
-# version that failed. A newer release than a held one is taken as usual.
-# A hold lasts until the owner clears it; a Deploy by hand of a held version
-# goes on, and its hold stays.
+# and the Maintenance run pass it by, each saying why, and --if-newer
+# refuses it. A Deploy whose check fails holds the version that failed. A
+# newer release than a held one is taken as usual. A hold lasts until the
+# owner clears it; a Deploy by hand of a held version goes on, and its hold
+# stays.
 #
 #   --dry-run       download and check the bundle, then say what would change
 #   --from URL      where the two files are, instead of that tag's GitHub
 #                   Release: https://..., or file:///a/folder on this machine
 #   --wait MINUTES  how long to wait for running jobs to end (30). After
 #                   that the Deploy stops, with nothing switched
-#   --if-newer      only over an older release, as it runs once this Deploy
-#                   holds the mini: the auto-deploy's, which never goes back
+#   --if-newer      only over an older release and never a held version, as
+#                   it runs once this Deploy holds the mini: the auto-deploy's
+#                   and the Maintenance run's, which never go back
 #   --rollback      go back to that earlier version from the build kept of
 #                   it, and hold the version left
 #   --holds         list the versions held, since when and why
@@ -68,7 +72,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/mini/lib.sh
 . "$here/lib.sh"
 
-usage() { sed -n '2,64p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,68p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 from=""
 tag=""
@@ -148,15 +152,23 @@ went_back=0
 litestream_ran=0
 # Set once labd of the new build was asked and failed its check.
 unwell=0
+# Set once the new build runs and answers; what is told of it then.
+switched=0
+way=""
+lost=""
 # shellcheck disable=SC2317,SC2329
 cleanup() {
   local status=$? name
   trap - EXIT
+  # A further stop does not cut the way back, or what follows it, short.
+  trap '' HUP INT TERM
   if (( switching )); then
     say "the Deploy of $tag stopped part-way (exit $status)"
     (set +e; way_back) || true
   elif (( status && announced )); then
     (set +e; lift_drain; unpacked_goes; tell "Deploy of $tag on the mini stopped before anything was switched: ${previous:-nothing} runs as before.") || true
+  elif (( status && switched )); then
+    (set +e; tell "Deployed $tag on the mini, and the Deploy ended before its last steps were done (exit $status).$way$lost") || true
   fi
   (set +e; lift_drain) || true
   # A copy put beside a database and never renamed into place goes, whatever
@@ -186,40 +198,48 @@ trap cleanup EXIT
 # through cleanup by a trap of its own: left to bash, a signal taken while it
 # waits on a command around the switch can end it with no EXIT trap run, and
 # cleanup read the last command's 0 as the status.
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
+cut_off_ends_it() {
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+}
+cut_off_ends_it
 
 # unpacked_goes: the build this Deploy unpacked is removed, since it did not
-# come to run. The one --rollback went back to was here before, and stays.
+# come to run. The one --rollback went back to was here before: it stays, as
+# old as it was, so that it is no newer than the builds between when one is
+# removed.
 # shellcheck disable=SC2317,SC2329
-unpacked_goes() { (( rollback )) || rm -rf "${LAB_BUILDS:?}/$tag"; }
+unpacked_goes() {
+  if (( ! rollback )); then
+    rm -rf "${LAB_BUILDS:?}/$tag"
+  elif [[ -e $work/kept && -d $LAB_BUILDS/$tag ]]; then
+    touch -r "$work/kept" "$LAB_BUILDS/$tag" || true
+  fi
+}
 
-# unread_by RUNS HELD: the words when the build of RUNS has an auto-deploy
-# from before versions were held, which reads no hold and takes HELD like
-# any other release; nothing otherwise.
+# reads_no_hold TAG: the build of TAG has an auto-deploy from before
+# versions were held, which takes a held version like any other release.
 # shellcheck disable=SC2317,SC2329
-unread_by() {
+reads_no_hold() {
   local theirs="$LAB_BUILDS/$1/scripts/mini/auto-deploy"
-  [[ -f $theirs ]] || return 0
-  ! grep -q held_since "$theirs" || return 0
-  echo "$1 is from before versions were held: its own auto-deploy reads no hold, and takes $2 again at its next run. To keep $1, stop the auto-deploy: sudo launchctl bootout system/$AUTO_DEPLOY_LABEL"
+  [[ -f $theirs ]] && ! grep -q held_since "$theirs"
 }
 
 # holding TAG WHY RUNS: TAG is held, for that reason, and the words for
 # "Agents", RUNS being the version that runs from here on, whose auto-deploy
-# is the one to read the hold. False, with other words, when the hold could
-# not be written.
+# is the one to read the hold: none after a first Deploy that failed. False,
+# with other words, when the hold could not be written.
 # shellcheck disable=SC2317,SC2329
 holding() {
-  local unread
   if ! hold_version "$1" "$2"; then
     echo " $1 could not be held ($HELD_VERSIONS): the auto-deploy takes it again at its next run."
     return 1
   fi
-  unread="$(unread_by "$3" "$1")"
-  if [[ -n $unread ]]; then
-    echo " $1 is held, but $unread"
+  if [[ -z $3 ]]; then
+    echo " $1 is held: once a build runs, its auto-deploy does not take $1 until the hold is cleared (sudo scripts/mini/deploy --clear-hold $1)."
+  elif reads_no_hold "$3"; then
+    echo " $1 is held, but $3 is from before versions were held: its own auto-deploy reads no hold, and takes $1 again when it next runs. To keep $3, keep the auto-deploy stopped: sudo launchctl bootout system/$AUTO_DEPLOY_LABEL"
   else
     echo " $1 is held: the auto-deploy does not take it again until the hold is cleared ($(clears_hold "$1")). It takes a newer release as usual."
   fi
@@ -417,12 +437,16 @@ verify() {
 # shellcheck disable=SC2317,SC2329
 way_back() {
   local lost="" name held=""
+  # A stop does not cut the way back short.
+  trap '' HUP INT TERM
   switching=0 announced=0
-  # A release that failed its check is held as the build before it comes
-  # back, or the auto-deploy, which runs from that build, takes it again.
-  # The earlier version --rollback named is not: the holds stay as they were.
-  if (( unwell && ! rollback )) && [[ -n $previous ]]; then
+  # A release that failed its check is held before the build before it comes
+  # back, or the auto-deploy, which runs from that build, takes it again. It
+  # is said at once: what follows can fail with nothing told. The earlier
+  # version --rollback named is not held: the holds stay as they were.
+  if (( unwell && ! rollback )); then
     held="$(holding "$tag" "its Deploy failed its check" "$previous")" || true
+    say "${held# }"
   fi
   if (( went_back )) && [[ -d $BEFORE_DEPLOY/$tag ]]; then
     # The copy this Deploy made of them is renamed back, not copied: a disk
@@ -461,12 +485,12 @@ way_back() {
   if ! stopped "$OOBD_LABEL"; then
     say "$OOBD_LABEL did not stop (20 s)"
     rm -f "$plist"
-    tell "Deploy of $tag on the mini failed its check. There was no build before it, so labd is stopped; $OOBD_LABEL did not stop, so its build stays at $LAB_BUILDS/$tag: the way back is incomplete.$lost"
+    tell "Deploy of $tag on the mini failed its check. There was no build before it, so labd is stopped; $OOBD_LABEL did not stop, so its build stays at $LAB_BUILDS/$tag: the way back is incomplete.$lost$held"
     fail "$tag was not Deployed, and $OOBD_LABEL did not stop: the way back is incomplete. Stop it (sudo launchctl bootout system/$OOBD_LABEL), then remove $LAB_CURRENT and $LAB_BUILDS/$tag"
   fi
   rm -f "$LAB_CURRENT" "$plist"
   rm -rf "${LAB_BUILDS:?}/$tag"
-  tell "Deploy of $tag on the mini failed its check. There was no build before it, so labd is stopped.$lost"
+  tell "Deploy of $tag on the mini failed its check. There was no build before it, so labd is stopped.$lost$held"
   fail "$tag was not Deployed: there was no build before it, so labd is stopped"
 }
 
@@ -552,6 +576,12 @@ not_newer() {
   (( if_newer )) && [[ -n $previous ]] && ! newer "$tag" "$previous"
 }
 ! not_newer || fail "$previous runs, and $tag is not newer: nothing was changed (--if-newer)"
+# held_back: with --if-newer, the tag is held. Looked at again under the
+# lock: a Deploy that ends meanwhile can have held it.
+held_back() {
+  (( if_newer )) && [[ -n "$(held_since "$tag")" ]]
+}
+! held_back || fail "$tag is held $(held_since "$tag"): nothing was changed (--if-newer). To clear the hold: $(clears_hold "$tag")"
 
 if (( rollback )); then
   kept
@@ -568,12 +598,22 @@ else
   no_planted_link
   no_link "$BEFORE_DEPLOY"
   mkdir -p "$LAB_BUILDS"
+  # A stop taken between the lock's making and its noting would leave it
+  # with nobody to remove it, and no Deploy after: it is heeded once the
+  # lock is noted.
+  cut=""
+  trap 'cut=129' HUP
+  trap 'cut=130' INT
+  trap 'cut=143' TERM
   mkdir "$LAB_ROOT/.deploying" 2>/dev/null || fail "another Deploy is running ($LAB_ROOT/.deploying)"
   lock="$LAB_ROOT/.deploying"
+  cut_off_ends_it
+  [[ -z $cut ]] || exit "$cut"
   # Another Deploy may have ended since the first look.
   decide
   [[ $previous != "$tag" ]] || fail "$tag became the running build while this Deploy downloaded it: nothing was changed"
   ! not_newer || fail "$previous became the running build while this Deploy downloaded $tag, which is not newer: nothing was changed (--if-newer)"
+  ! held_back || fail "$tag was held while this Deploy downloaded it ($(held_since "$tag")): nothing was changed (--if-newer). To clear the hold: $(clears_hold "$tag")"
   (( ! rollback )) || kept
   if loaded "$LITESTREAM_LABEL"; then litestream_ran=1; fi
   rm -rf "$LAB_BUILDS"/.incoming.*
@@ -593,10 +633,13 @@ fi
 [[ -x $new/bin/labd ]] || fail "$what has no bin/labd"
 [[ -f $new/deploy/$LABD_LABEL.plist ]] || fail "$what has no LaunchDaemon file for labd"
 [[ -f $new/deploy/cloudflared.yml ]] || fail "$what has no route file for the tunnel"
-if (( rollback )); then
-  # Said before the jobs are drained: the owner has that long to stop it.
-  unread="$(unread_by "$tag" "$previous")"
-  [[ -z $unread ]] || say "$unread"
+unread=0
+if (( rollback )) && reads_no_hold "$tag"; then
+  # Its auto-deploy would take the version left again within minutes: going
+  # back would not last.
+  ! loaded "$AUTO_DEPLOY_LABEL" ||
+    fail "$tag is from before versions were held: its own auto-deploy reads no hold, and would take $previous again at its next run. Stop the auto-deploy (sudo launchctl bootout system/$AUTO_DEPLOY_LABEL), then go back again: nothing was changed"
+  unread=1
 fi
 
 if tunnel_installed; then
@@ -628,16 +671,20 @@ if (( DRY )); then
   if (( going_back )); then
     say "$previous says \"No way back.\": would put the databases back as they were before $previous, after the copy; what arrived since would be lost"
   fi
-  if (( rollback )) && [[ -z $unread ]]; then
+  if (( rollback && ! unread )); then
     say "would hold $previous: the auto-deploy would not take it again until the hold is cleared"
   elif (( rollback )); then
-    say "would hold $previous, a hold the auto-deploy of $tag would not read"
+    say "would hold $previous, a hold the auto-deploy of $tag would not read: it is stopped, and is to stay so while $tag runs"
   fi
   exit 0
 fi
 
 started="${previous:+, from $previous}"
 if (( rollback )); then
+  # The hold is part of going back: where none can be written, the
+  # auto-deploy would take the version left again.
+  holdable "$previous" || fail "a hold on $previous could not be written ($HELD_VERSIONS), and going back does not last without it: nothing was changed"
+  touch -r "$LAB_BUILDS/$tag" "$work/kept"
   started=", going back from $previous to the build kept here"
 else
   chown -Rh "$ROOT_OWNER:$ROOT_GROUP" "$new"
@@ -659,7 +706,6 @@ fi
 switching=1
 stop_labd
 snapshot
-lost=""
 if (( going_back )); then
   say "$previous says \"No way back.\": the databases go back as they were before it"
   restore_beside "$previous"
@@ -669,14 +715,19 @@ if (( going_back )); then
 fi
 switch_to "$tag"
 if verify; then
+  # The Deploy is done but for its last steps: a stop does not cut them short.
+  trap '' HUP INT TERM
+  way="${previous:+ $previous is kept as the way back.}"
+  if (( rollback )); then
+    # Without its hold, going back is not done: the way back is still open.
+    way=" It went back from $previous.$(holding "$previous" "a Deploy went back from it to $tag" "$tag")" ||
+      fail "$previous could not be held ($HELD_VERSIONS), and going back does not last without it"
+  fi
   switching=0
+  announced=0
+  switched=1
   went_back=0
   DRAINING=0
-  way="${previous:+ $previous is kept as the way back.}"
-  unheld=0
-  if (( rollback )); then
-    way=" It went back from $previous.$(holding "$previous" "a Deploy went back from it to $tag" "$tag")" || unheld=1
-  fi
   prune
   behind=""
   if [[ -n "$(builder_behind "$LAB_CURRENT")" ]]; then
@@ -684,10 +735,6 @@ if verify; then
     builder_behind "$LAB_CURRENT" | while IFS= read -r line; do say "$line"; done
   fi
   tell "Deployed $tag on the mini: labd answers $where; the Builder and the Out-of-band controller are as labd expects.$way$lost$behind"
-  if (( unheld )); then
-    announced=0
-    fail "$tag runs, and $previous could not be held ($HELD_VERSIONS): the auto-deploy takes it again at its next run"
-  fi
   exit 0
 fi
 

@@ -461,11 +461,14 @@ tools() {
 }
 
 lab_release() {
-  local want runs where held
+  local want runs where held latest=""
   want="$(state deploy)"
   where="$(state from)"
   runs="$(basename "$(readlink "$LAB_CURRENT")")"
   if [[ $want == - ]]; then
+    # The latest is taken as the auto-deploy takes it: only when it is still
+    # newer and not held once the Deploy holds the mini.
+    latest=--if-newer
     want="$(curl -fsS --max-time 20 -H 'Accept: application/vnd.github+json' "$RELEASES_LATEST" 2>/dev/null | jq -r '.tag_name // ""' 2>/dev/null || true)"
     if [[ ! $want =~ $RELEASE_TAG ]]; then
       note "Lab release: the latest one could not be read from GitHub; $runs stays"
@@ -486,7 +489,7 @@ lab_release() {
   fi
   note "Lab release: Deploying $want over $runs"
   if [[ $where == - ]]; then
-    "$here/deploy" "$want" 2>&1 | into_report || { failed "the Deploy of $want failed: $runs runs"; return 0; }
+    "$here/deploy" ${latest:+"$latest"} "$want" 2>&1 | into_report || { failed "the Deploy of $want failed: $runs runs"; return 0; }
   else
     "$here/deploy" --from "$where" "$want" 2>&1 | into_report || { failed "the Deploy of $want failed: $runs runs"; return 0; }
   fi

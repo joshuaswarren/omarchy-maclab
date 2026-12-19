@@ -626,7 +626,7 @@ func TestTheMaintenanceRunDeploysANewerLabRelease(t *testing.T) {
 		args         []string
 		deploy, said string
 	}{
-		{"the latest is newer", "v0.2.0", nil, "deploy v0.2.0\n", "Lab release: Deploying v0.2.0 over v0.2.0-rc.1"},
+		{"the latest is newer", "v0.2.0", nil, "deploy --if-newer v0.2.0\n", "Lab release: Deploying v0.2.0 over v0.2.0-rc.1"},
 		{"the latest is older", "v0.1.9", nil, "", "the latest is v0.1.9: nothing to Deploy"},
 		{"GitHub does not say", "", nil, "", "the latest one could not be read from GitHub; v0.2.0-rc.1 stays"},
 		{"the owner named a candidate", "v0.1.9", []string{"--deploy", "v0.2.0-rc.2", "--from", "file:///tmp/a-folder"}, "deploy --from file:///tmp/a-folder v0.2.0-rc.2\n", "Lab release: v0.2.0-rc.2 is Deployed; running its set-up"},

@@ -32,20 +32,46 @@ func twoDeployed(t *testing.T) (m *mini, o *ops, r *release, old, next string) {
 	return m, o, r, old, next
 }
 
+// noDownload has curl refuse a bundle or its signature, wherever from, and
+// write down that it was asked for one.
+func (m *mini) noDownload() {
+	m.t.Helper()
+	curl, err := exec.LookPath("curl")
+	if err != nil {
+		m.t.Skip("no curl")
+	}
+	write(m.t, m.bin+"/curl", `#!/bin/bash
+if [[ "$*" == *`+bundleName+`* ]]; then
+  echo "curl for a bundle: $*" >> "$STUB_LOG"
+  exit 22
+fi
+exec `+curl+` "$@"
+`, 0o755)
+}
+
+// downloaded reports whether a bundle was asked for since noDownload.
+func (m *mini) downloaded() bool {
+	return exists(m.log) && strings.Contains(m.calls(), "curl for a bundle")
+}
+
+// beforeHolds stands in for the auto-deploy of a build from before versions
+// were held: it reads no hold.
+const beforeHolds = "#!/bin/bash\n# asks GitHub, and Deploys what is newer\n"
+
 // --rollback goes back to an earlier version from the build the mini kept:
 // nothing is downloaded, and it goes through a Deploy's own steps.
 func TestRollbackPutsAnEarlierVersionBackFromItsBuild(t *testing.T) {
-	m, o, r, old, next := twoDeployed(t)
+	m, o, _, old, next := twoDeployed(t)
 	o.set(func(o *ops) { o.drain = []string{"1 0", "0 0"} })
-	asked := r.asked()
+	m.noDownload()
 
 	out := m.ok("deploy", "--rollback", old)
 
 	if m.current() != old || !m.loaded() {
 		t.Fatalf("the mini runs %q (loaded %v), not %s\n%s", m.current(), m.loaded(), old, out)
 	}
-	if n := r.asked() - asked; n != 0 {
-		t.Errorf("going back asked the release's server %d times", n)
+	if m.downloaded() {
+		t.Errorf("going back asked for a bundle:\n%s", m.calls())
 	}
 	order(t, m.calls(),
 		"ops POST /agents/line Deploy of "+old+" on the mini: started, going back from "+next,
@@ -93,8 +119,8 @@ func TestRollbackHoldsTheVersionItWentBackFrom(t *testing.T) {
 // A version the mini keeps no build of is refused before anything is
 // asked of labd, with the builds it does keep named.
 func TestRollbackRefusesAVersionTheMiniKeepsNoBuildOf(t *testing.T) {
-	m, o, r, old, next := twoDeployed(t)
-	asked := r.asked()
+	m, o, _, old, next := twoDeployed(t)
+	m.noDownload()
 
 	out := m.refused("deploy", "--rollback", "v0.1.9")
 
@@ -104,8 +130,8 @@ func TestRollbackRefusesAVersionTheMiniKeepsNoBuildOf(t *testing.T) {
 	if m.current() != next || !m.loaded() || !reflect.DeepEqual(m.builds(), []string{old, next}) {
 		t.Errorf("the mini runs %q (loaded %v), builds %v", m.current(), m.loaded(), m.builds())
 	}
-	if calls := m.calls(); strings.Contains(calls, "launchctl boot") || strings.Contains(calls, "ops ") || r.asked() != asked || len(o.told()) != 0 {
-		t.Errorf("a refused version reached labd, launchd or GitHub:\n%s", calls)
+	if calls := m.calls(); strings.Contains(calls, "launchctl boot") || strings.Contains(calls, "ops ") || m.downloaded() || len(o.told()) != 0 {
+		t.Errorf("a refused version reached labd or launchd, or was downloaded:\n%s", calls)
 	}
 	if holds := m.holds(); !strings.Contains(holds, noHold) {
 		t.Errorf("a refused version left a hold:\n%s", holds)
@@ -251,8 +277,8 @@ func TestRollbackRefusesAVersionThatIsNotOlderThanWhatRuns(t *testing.T) {
 // The dry run says each step of going back and what it would hold, and
 // changes nothing; it refuses what going back refuses.
 func TestRollbackDryRunSaysItsStepsAndChangesNothing(t *testing.T) {
-	m, o, r, old, next := twoDeployed(t)
-	asked := r.asked()
+	m, o, _, old, next := twoDeployed(t)
+	m.noDownload()
 
 	out := m.ok("deploy", "--dry-run", "--rollback", old)
 
@@ -272,8 +298,8 @@ func TestRollbackDryRunSaysItsStepsAndChangesNothing(t *testing.T) {
 	if strings.Contains(out, "would unpack") || strings.Contains(out, "signature") {
 		t.Errorf("the dry run speaks of a bundle:\n%s", out)
 	}
-	if m.current() != next || !m.loaded() || !reflect.DeepEqual(m.builds(), []string{old, next}) || exists(m.log) || r.asked() != asked || len(o.told()) != 0 {
-		t.Errorf("a dry run changed the mini: current %q, builds %v, asked %d", m.current(), m.builds(), r.asked()-asked)
+	if m.current() != next || !m.loaded() || !reflect.DeepEqual(m.builds(), []string{old, next}) || exists(m.log) || len(o.told()) != 0 {
+		t.Errorf("a dry run changed the mini: current %q, builds %v, \"Agents\" told %q", m.current(), m.builds(), o.told())
 	}
 	if holds := m.holds(); !strings.Contains(holds, noHold) {
 		t.Errorf("a dry run left a hold:\n%s", holds)
@@ -290,6 +316,7 @@ func TestRollbackDryRunSaysItsStepsAndChangesNothing(t *testing.T) {
 // as they were before that release, and what arrived since is lost.
 func TestRollbackFromANoWayBackReleasePutsTheDatabasesBack(t *testing.T) {
 	m, o, _, old, mark := marked(t)
+	m.sql("reports.db", "INSERT INTO seen VALUES('after')")
 
 	out := m.ok("deploy", "--rollback", old)
 
@@ -314,11 +341,22 @@ func TestRollbackFromANoWayBackReleasePutsTheDatabasesBack(t *testing.T) {
 // again on the databases it had.
 func TestARollbackThatFailsOverANoWayBackReleaseLeavesItItsDatabases(t *testing.T) {
 	m, _, _, old, mark := marked(t)
+	m.sql("reports.db", "INSERT INTO seen VALUES('after')")
 	m.unwell(old)
 
 	out := m.refused("deploy", "--rollback", old)
 
-	theMarkedReleasesDatabases(t, m, mark, out)
+	if m.current() != mark || !m.loaded() {
+		t.Fatalf("the mini runs %q (loaded %v)\n%s", m.current(), m.loaded(), out)
+	}
+	for _, db := range []string{"labd.db", "reports.db"} {
+		if got := m.sql(db, "SELECT group_concat(what, ', ') FROM seen"); got != "before, after" {
+			t.Errorf("%s holds %q, want what %s had\n%s", db, got, mark, out)
+		}
+		if exists(m.path("var/lab/data/" + db + ".restored")) {
+			t.Errorf("%s.restored is left beside the databases", db)
+		}
+	}
 	if !reflect.DeepEqual(m.builds(), []string{old, mark}) {
 		t.Errorf("builds kept: %v", m.builds())
 	}
@@ -397,15 +435,40 @@ func TestRollbackRefusesABuildThatIsNotWhole(t *testing.T) {
 }
 
 // A build from before versions were held has an auto-deploy that reads no
-// hold: going back to it says so, at its start and in "Agents", and does
-// not say that the auto-deploy leaves the held version alone.
-func TestRollbackToABuildFromBeforeHoldsSaysItsAutoDeployReadsNone(t *testing.T) {
+// hold, and would take the version left again within minutes: going back to
+// one is refused while the auto-deploy runs, with the command that stops it.
+func TestRollbackToABuildFromBeforeHoldsIsRefusedWhileTheAutoDeployRuns(t *testing.T) {
 	m, o, _, old, next := twoDeployed(t)
-	theirs := m.path("usr/local/lab/builds/" + old + "/scripts/mini/auto-deploy")
-	write(t, theirs, "#!/bin/bash\n# asks GitHub, and Deploys what is newer\n", 0o755)
-	said := old + " is from before versions were held: its own auto-deploy reads no hold, and takes " + next + " again at its next run. To keep " + old + ", stop the auto-deploy: sudo launchctl bootout system/" + autoDeployLabel
+	write(t, m.path("usr/local/lab/builds/"+old+"/scripts/mini/auto-deploy"), beforeHolds, 0o755)
+	m.load(autoDeployLabel)
+	said := old + " is from before versions were held: its own auto-deploy reads no hold, and would take " + next + " again at its next run. Stop the auto-deploy (sudo launchctl bootout system/" + autoDeployLabel + "), then go back again: nothing was changed"
 
-	if out := m.ok("deploy", "--dry-run", "--rollback", old); !strings.Contains(out, said) || !strings.Contains(out, "would hold "+next+", a hold the auto-deploy of "+old+" would not read") || strings.Contains(out, "would not take it again") {
+	for _, args := range [][]string{{"--dry-run", "--rollback", old}, {"--rollback", old}} {
+		out := m.refused("deploy", args...)
+		if !strings.Contains(out, said) {
+			t.Errorf("deploy %v says:\n%s", args, out)
+		}
+	}
+
+	calls := m.calls()
+	if m.current() != next || !m.loaded() || strings.Contains(calls, "launchctl boot") || strings.Contains(calls, "ops ") || len(o.told()) != 0 {
+		t.Errorf("the mini runs %q (loaded %v); \"Agents\" told %q\n%s", m.current(), m.loaded(), o.told(), calls)
+	}
+	if holds := m.holds(); !strings.Contains(holds, noHold) {
+		t.Errorf("a refusal left a hold:\n%s", holds)
+	}
+	if exists(m.path("usr/local/lab/.deploying")) {
+		t.Error("the Deploy's lock was left behind")
+	}
+}
+
+// With the auto-deploy stopped it goes back, holds the version left all the
+// same, and says that the hold is not read while that build runs.
+func TestRollbackToABuildFromBeforeHoldsGoesOnOnceTheAutoDeployIsStopped(t *testing.T) {
+	m, o, _, old, next := twoDeployed(t)
+	write(t, m.path("usr/local/lab/builds/"+old+"/scripts/mini/auto-deploy"), beforeHolds, 0o755)
+
+	if out := m.ok("deploy", "--dry-run", "--rollback", old); !strings.Contains(out, "would hold "+next+", a hold the auto-deploy of "+old+" would not read") || strings.Contains(out, "would not take it again") {
 		t.Errorf("the dry run does not say it:\n%s", out)
 	}
 	out := m.ok("deploy", "--rollback", old)
@@ -414,11 +477,9 @@ func TestRollbackToABuildFromBeforeHoldsSaysItsAutoDeployReadsNone(t *testing.T)
 		t.Fatalf("the mini runs %q (loaded %v)\n%s", m.current(), m.loaded(), out)
 	}
 	got := o.told()
-	if len(got) != 2 || !strings.Contains(got[1], next+" is held, but "+said) || strings.Contains(got[1], "does not take it again") {
+	if len(got) != 2 || !strings.Contains(got[1], next+" is held, but "+old+" is from before versions were held: its own auto-deploy reads no hold, and takes "+next+" again when it next runs. To keep "+old+", keep the auto-deploy stopped: sudo launchctl bootout system/"+autoDeployLabel) || strings.Contains(got[1], "does not take it again") {
 		t.Errorf("\"Agents\" was told %q", got)
 	}
-	// Said before the jobs are drained: the owner has that long to stop it.
-	order(t, out, said, "Jobs are drained")
 	if holds := m.holds(); !strings.Contains(holds, next+" is held") {
 		t.Errorf("the hold was not written all the same:\n%s", holds)
 	}
@@ -435,5 +496,106 @@ func TestRollbackToABuildWhoseAutoDeployReadsHoldsSaysTheVersionIsHeld(t *testin
 	got := o.told()
 	if len(got) != 2 || !strings.Contains(got[1], next+" is held: the auto-deploy does not take it again") || strings.Contains(out, "from before versions were held") {
 		t.Errorf("\"Agents\" was told %q\n%s", got, out)
+	}
+}
+
+// Going back that fails its check and is cut off on its way back runs the
+// way back to its end: things are as they were.
+func TestARollbackCutOffOnItsWayBackLeavesThingsAsTheyWere(t *testing.T) {
+	m, o, _, old, next := twoDeployed(t)
+	m.unwell(old)
+	m.onSwitch(next, waitsThere)
+
+	out, code := m.stoppedThere("--rollback", old)
+
+	if code != 1 || m.current() != next || !m.loaded() {
+		t.Fatalf("exit %d; the mini runs %q (loaded %v), not %s\n%s", code, m.current(), m.loaded(), next, out)
+	}
+	if !reflect.DeepEqual(m.builds(), []string{old, next}) {
+		t.Errorf("builds kept: %v", m.builds())
+	}
+	if got := o.told(); len(got) != 2 || !strings.Contains(got[1], "failed its check: "+next+" is back and answers") {
+		t.Errorf("\"Agents\" was told %q\n%s", got, out)
+	}
+	if holds := m.holds(); !strings.Contains(holds, noHold) {
+		t.Errorf("the holds after it:\n%s", holds)
+	}
+	if exists(m.path("usr/local/lab/.deploying")) {
+		t.Error("the Deploy's lock was left behind")
+	}
+}
+
+// A stop that comes as a Deploy makes its lock is heeded once the lock is
+// noted: none is left behind to refuse every Deploy after it.
+func TestADeployStoppedAsItMakesItsLockLeavesNone(t *testing.T) {
+	m, o, _, old, next := twoDeployed(t)
+	write(t, m.bin+"/mkdir", `#!/bin/bash
+/bin/mkdir "$@"
+made=$?
+[[ "$*" != *"/.deploying" ]] || kill -TERM "$PPID"
+exit "$made"
+`, 0o755)
+
+	out, code := m.run("deploy", "--rollback", old)
+
+	if code != 143 {
+		t.Errorf("exit %d, want that of a Deploy that was stopped\n%s", code, out)
+	}
+	if exists(m.path("usr/local/lab/.deploying")) {
+		t.Errorf("the Deploy's lock was left behind\n%s", out)
+	}
+	if m.current() != next || !m.loaded() || strings.Contains(m.calls(), "launchctl boot") || len(o.told()) != 0 {
+		t.Errorf("the mini runs %q (loaded %v); \"Agents\" told %q\n%s", m.current(), m.loaded(), o.told(), m.calls())
+	}
+}
+
+// Going back that fails once the earlier version answers and is held, as it
+// lists the builds to remove the oldest, has gone back all the same:
+// "Agents" is told so, with the hold.
+func TestARollbackWhoseLastStepsFailIsToldWithItsHold(t *testing.T) {
+	m, o, _, old, next := twoDeployed(t)
+	write(t, m.bin+"/ls", `#!/bin/bash
+[[ "$*" != "-1t "*"/usr/local/lab/builds" ]] || { echo "ls: failed" >&2; exit 1; }
+exec /bin/ls "$@"
+`, 0o755)
+
+	out := m.refused("deploy", "--rollback", old)
+
+	if m.current() != old || !m.loaded() {
+		t.Fatalf("the mini runs %q (loaded %v), not %s\n%s", m.current(), m.loaded(), old, out)
+	}
+	got := o.told()
+	if len(got) != 2 || !strings.Contains(got[1], "Deployed "+old+" on the mini, and the Deploy ended before its last steps were done (exit 1). It went back from "+next+". "+next+" is held") {
+		t.Errorf("\"Agents\" was told %q\n%s", got, out)
+	}
+	if holds := m.holds(); !strings.Contains(holds, next+" is held") {
+		t.Errorf("the holds after it:\n%s", holds)
+	}
+	if !reflect.DeepEqual(m.builds(), []string{old, next}) {
+		t.Errorf("builds kept: %v", m.builds())
+	}
+}
+
+// Going back that fails leaves the earlier build as old as it was: it is
+// still the first to go when a fourth build comes, not the one between.
+func TestARollbackThatFailsLeavesTheEarlierBuildTheFirstToGo(t *testing.T) {
+	m, k, r := deployed(t)
+	tags := []string{"v0.2.0", "v0.2.1", "v0.2.2", "v0.2.3"}
+	for _, tag := range tags {
+		bundle(t, k, filepath.Join(r.dir, tag), tag, true)
+	}
+	for _, tag := range tags[:3] {
+		m.ok("deploy", "--from", r.from(tag), tag)
+	}
+	m.unwell(tags[0])
+	out := m.refused("deploy", "--rollback", tags[0])
+	if m.current() != tags[2] || !reflect.DeepEqual(m.builds(), tags[:3]) {
+		t.Fatalf("the mini runs %q, builds %v\n%s", m.current(), m.builds(), out)
+	}
+
+	m.ok("deploy", "--from", r.from(tags[3]), tags[3])
+
+	if !reflect.DeepEqual(m.builds(), tags[1:]) {
+		t.Errorf("builds kept: %v, want %v", m.builds(), tags[1:])
 	}
 }

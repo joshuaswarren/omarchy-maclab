@@ -472,15 +472,32 @@ held_versions() {
 }
 
 # hold_version TAG WHY: that version is held from now on, for that reason.
-# One held already is held anew.
+# One held already is held anew. False unless its file is there after: mv
+# puts a file into a folder of that name, where no reader looks.
 hold_version() {
-  mkdir -p "$HELD_VERSIONS" &&
-    printf 'since %s: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$2" > "$HELD_VERSIONS/.$1.new" &&
-    mv -f "$HELD_VERSIONS/.$1.new" "$HELD_VERSIONS/$1"
+  local held="$HELD_VERSIONS/$1" new="$HELD_VERSIONS/.$1.new"
+  mkdir -p "$HELD_VERSIONS" && [[ ! -d $held ]] &&
+    printf 'since %s: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$2" > "$new" &&
+    mv -f "$new" "$held" && [[ -f $held && ! -L $held ]] && return 0
+  rm -f "$new" 2>/dev/null || true
+  return 1
 }
 
-# clears_hold TAG: the command that clears that version's hold.
-clears_hold() { echo "sudo $LAB_CURRENT/scripts/mini/deploy --clear-hold $1"; }
+# holdable TAG: a hold on that version can be written, as far as trying
+# shows: its folder is there or is made, and takes a file.
+holdable() {
+  local new="$HELD_VERSIONS/.$1.new"
+  mkdir -p "$HELD_VERSIONS" 2>/dev/null && [[ ! -d $HELD_VERSIONS/$1 ]] &&
+    { : > "$new"; } 2>/dev/null && rm -f "$new"
+}
+
+# clears_hold TAG: the command that clears that version's hold: the Deployed
+# build's when one runs.
+clears_hold() {
+  local deploy="scripts/mini/deploy"
+  [[ ! -L $LAB_CURRENT ]] || deploy="$LAB_CURRENT/$deploy"
+  echo "sudo $deploy --clear-hold $1"
+}
 
 # The auto-deploy's hold: a link to the pid of what holds it. The auto-deploy
 # holds it while it runs, and through the Deploy it hands over to, which is

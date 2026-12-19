@@ -111,3 +111,97 @@ func TestADeployCutOffAfterTheSwitchPutsThePreviousBuildBack(t *testing.T) {
 		t.Errorf("a Deploy cut off left a hold:\n%s", holds)
 	}
 }
+
+// waitsThere is shell for a stub: it says the Deploy has come there, and
+// waits to be let on.
+const waitsThere = `touch "$STUB_STATE/there"; while [[ ! -e $STUB_STATE/go-on ]]; do /bin/sleep 0.01; done`
+
+// stoppedThere runs a Deploy, sends it a stop (a kill, the owner's terminal
+// closing) once a stub made of waitsThere says it has come there, and lets
+// it go on. It returns what the Deploy printed and its exit status.
+func (m *mini) stoppedThere(args ...string) (string, int) {
+	m.t.Helper()
+	state := filepath.Join(filepath.Dir(m.root), "state")
+	var out bytes.Buffer
+	cmd := exec.Command(filepath.Join(m.tree, "scripts", "mini", "deploy"), args...)
+	cmd.Env = m.env
+	cmd.Dir = filepath.Dir(m.tree)
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Start(); err != nil {
+		m.t.Fatal(err)
+	}
+	for end := time.Now().Add(30 * time.Second); !exists(filepath.Join(state, "there")); time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			cmd.Process.Kill()
+			m.t.Fatalf("the Deploy never came there\n%s", out.String())
+		}
+	}
+	cmd.Process.Signal(syscall.SIGTERM)
+	write(m.t, filepath.Join(state, "go-on"), "", 0o644)
+	cmd.Wait()
+	return out.String(), cmd.ProcessState.ExitCode()
+}
+
+// A Deploy that failed its check and is cut off while it goes back does not
+// leave the mini half-way: the way back runs to its end, and says so.
+func TestAStopDuringTheWayBackDoesNotCutItShort(t *testing.T) {
+	m, k, r := deployed(t)
+	o := m.ops()
+	good, bad := "v0.2.0", "v0.2.1"
+	bundle(t, k, filepath.Join(r.dir, good), good, true)
+	bundle(t, k, filepath.Join(r.dir, bad), bad, false)
+	m.ok("deploy", "--from", r.from(good), good)
+	o.set(func(o *ops) { o.lines = nil })
+	// The previous build's LaunchDaemon file is copied again only on the
+	// way back.
+	m.onSwitch(good, waitsThere)
+
+	out, code := m.stoppedThere("--from", r.from(bad), bad)
+
+	if code != 1 || m.current() != good || !m.loaded() {
+		t.Fatalf("exit %d; the mini runs %q (loaded %v), not %s\n%s", code, m.current(), m.loaded(), good, out)
+	}
+	got := o.told()
+	if len(got) != 2 || !strings.Contains(got[1], "failed its check: "+good+" is back and answers") || !strings.Contains(got[1], bad+" is held") {
+		t.Errorf("\"Agents\" was told %q\n%s", got, out)
+	}
+	if holds := m.holds(); !strings.Contains(holds, bad+" is held") {
+		t.Errorf("the holds after it:\n%s", holds)
+	}
+	if exists(m.path("usr/local/lab/.deploying")) {
+		t.Error("the Deploy's lock was left behind")
+	}
+}
+
+// A Deploy cut off once the new build answers is done all the same: the
+// build that runs is not removed, and "Agents" is told it is Deployed.
+func TestAStopAfterTheNewBuildAnswersDoesNotUndoTheDeploy(t *testing.T) {
+	m, k, r := deployed(t)
+	o := m.ops()
+	good, next := "v0.2.0", "v0.2.1"
+	bundle(t, k, filepath.Join(r.dir, good), good, true)
+	bundle(t, k, filepath.Join(r.dir, next), next, true)
+	m.ok("deploy", "--from", r.from(good), good)
+	o.set(func(o *ops) { o.lines = nil })
+	// The builds are listed by age once the new one answers, to remove the
+	// oldest.
+	write(t, m.bin+"/ls", `#!/bin/bash
+if [[ "$*" == "-1t "*"/usr/local/lab/builds" ]]; then
+  `+waitsThere+`
+fi
+exec /bin/ls "$@"
+`, 0o755)
+
+	out, code := m.stoppedThere("--from", r.from(next), next)
+
+	if code != 0 || m.current() != next || !m.loaded() {
+		t.Fatalf("exit %d; the mini runs %q (loaded %v), not %s\n%s", code, m.current(), m.loaded(), next, out)
+	}
+	if !reflect.DeepEqual(m.builds(), []string{good, next}) {
+		t.Errorf("builds kept: %v", m.builds())
+	}
+	got := o.told()
+	if len(got) != 2 || !strings.Contains(got[1], "Deployed "+next+" on the mini") {
+		t.Errorf("\"Agents\" was told %q\n%s", got, out)
+	}
+}

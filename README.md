@@ -995,7 +995,8 @@ nothing is downloaded, and the rest is the same Deploy, with the same drain,
 copy, switch and check, and the same restore when the running release says
 "No way back.". A version the mini keeps no build of is refused. When the
 earlier version fails its check, the version that ran runs again and nothing
-is held. Otherwise it holds the version it went back from.
+is held. Otherwise it holds the version it went back from; where that hold
+cannot be written, it does not go back.
 
 A held version is one the mini does not take by itself: the auto-deploy and
 the Maintenance run pass it by, each saying why (the auto-deploy at every
@@ -1006,8 +1007,8 @@ run, in `/var/log/lab-auto-deploy.log`), and take a newer release as usual.
 `/usr/local/lab/held-versions`; it is not `auto-deploy.hold`, the auto-deploy's
 own lock. A Deploy by hand of a held version goes on, and its hold stays
 until it is cleared. A build from before versions were held has an
-auto-deploy that reads no hold: going back to one says so, with the command
-that stops the auto-deploy.
+auto-deploy that reads no hold: going back to one is refused while the
+auto-deploy runs, with the command that stops it.
 
 `sudo /usr/local/lab/current/scripts/mini/maintenance` is the Maintenance
 run, started by the owner from the house's network or at the mini's screen.

@@ -348,10 +348,6 @@ func tree(t *testing.T, dir string) string {
 	return b.String()
 }
 
-// Each thing the check looks at, broken: the check fails and names it, and
-// passes again once all is mended. Things that do not hide one another are
-// broken together, each daemon in one way only, so the check runs four
-// times and not seventy.
 // Each held version is a note under the Deployed build, with what clears
 // it: a hold is the owner's to know of, and no failure.
 func TestTheCheckNotesEachHeldVersion(t *testing.T) {
@@ -374,6 +370,10 @@ func TestTheCheckNotesEachHeldVersion(t *testing.T) {
 	}
 }
 
+// Each thing the check looks at, broken: the check fails and names it, and
+// passes again once all is mended. Things that do not hide one another are
+// broken together, each daemon in one way only, so the check runs four
+// times and not seventy.
 func TestTheCheckNamesWhatIsNotAsTheSetUpLeavesIt(t *testing.T) {
 	t.Parallel()
 	w := wholeMini(t)
