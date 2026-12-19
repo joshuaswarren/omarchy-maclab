@@ -717,7 +717,7 @@ func (r *jobRun) publishRun(becameReference bool) {
 	case j.Spec.Publish && j.AccountID != 0:
 		p, err := s.person(j.AccountID)
 		if err == nil {
-			err = mayPublish(p, j)
+			err = s.may(actorFor(p), r.v, toPublish(j))
 		}
 		if err != nil {
 			not(err.Error())

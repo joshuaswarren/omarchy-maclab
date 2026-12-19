@@ -154,8 +154,9 @@ func (s *Server) hRecoveryMode(w http.ResponseWriter, r *http.Request) {
 	if v == nil {
 		return
 	}
-	if err := s.mayDo(callerOf(r), v, actRecovery); err != nil {
-		httpErr(w, 403, "%v", err)
+	who := actorOf(r)
+	if err := s.may(who, v, toSetRecovery); err != nil {
+		httpErr(w, statusOf(err), "%v", err)
 		return
 	}
 	var q api.RecoveryModeRequest
@@ -182,9 +183,7 @@ func (s *Server) hRecoveryMode(w http.ResponseWriter, r *http.Request) {
 	v.recoveryMu.Lock()
 	defer v.recoveryMu.Unlock()
 	current := v.snapshot()
-	// The Maintainer's own Lease by account, as every fence asks; the holder
-	// label is checked apart.
-	if !s.holdsLease(v, leaser(r)) || current.Lease == nil || current.Lease.Holder != q.Holder || current.Lease.Expires.Sub(s.now()) < 30*time.Second || current.ActiveJob != "" || len(v.queue) > 0 {
+	if s.may(who, v, toChangeRecoveryMode(q.Holder, current.Lease)) != nil || current.ActiveJob != "" || len(v.queue) > 0 {
 		httpErr(w, 409, "own lease covering transition and idle device required")
 		return
 	}

@@ -466,16 +466,14 @@ func (s *Server) leasesMac(p Person, name string) bool {
 // requests are answered one after another, so two at once cannot both find
 // the member's queue empty.
 func (s *Server) askedBy(r *http.Request, req *api.BuildRequest) (done func(), err error) {
-	p := leaser(r)
+	who := actorOf(r)
+	p := who.Person
 	req.AskedBy, req.AskedByID, req.ByTeam = p.Handle, p.AccountID, false
-	if callerOf(r).team == "" {
+	if err := s.may(who, s.dev(req.Device), toBuild); err != nil {
+		return nil, err
+	}
+	if who.as.team == "" {
 		return func() {}, nil
-	}
-	if !s.cfg.MTeamBuilds {
-		return nil, refuse(403, "%s", teamBuildsClosed)
-	}
-	if !s.leasesMac(p, req.Device) {
-		return nil, refuse(403, "an M team member builds only for a job on a Mac they lease: name the Mac (--device MAC) while you hold its Lease")
 	}
 	s.builds.team.Lock()
 	open, err := s.store.builds(`state IN ('queued','running') AND json_extract(data, '$.asked_by_id') = ? LIMIT 1`, p.AccountID)
@@ -496,16 +494,10 @@ func (s *Server) askedBy(r *http.Request, req *api.BuildRequest) (done func(), e
 // with the build's own line while M team builds are closed.
 func (s *Server) teamUpload(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if callerOf(r).team != "" {
-			q := r.URL.Query()
-			if q.Get("purpose") == "build" && !s.cfg.MTeamBuilds {
-				httpErr(w, 403, "%s", teamBuildsClosed)
-				return
-			}
-			if !s.leasesMac(leaser(r), q.Get("device")) {
-				httpErr(w, 403, "%s", teamUploadsNeed)
-				return
-			}
+		q := r.URL.Query()
+		if err := s.may(actorOf(r), s.dev(q.Get("device")), toUploadFor(q.Get("purpose") == "build")); err != nil {
+			httpErr(w, statusOf(err), "%v", err)
+			return
 		}
 		h(w, r)
 	}

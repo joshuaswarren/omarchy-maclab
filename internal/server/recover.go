@@ -194,8 +194,10 @@ func (v *dev) climb(ctx context.Context, reason string, bootTimeout time.Duratio
 			} else {
 				t0 = v.s.now()
 				rctx, cancel := context.WithTimeout(ctx, time.Minute)
-				var err error
-				port, err = v.resetOOB(rctx)
+				err := v.s.may(theLab(labLadder), v, toReset)
+				if err == nil {
+					port, err = v.resetOOB(rctx)
+				}
 				cancel()
 				if err != nil && !resetMayHaveGone(err) {
 					steps = append(steps, fmt.Sprintf("hard reset %d not sent: %v", i, err))

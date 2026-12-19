@@ -130,6 +130,9 @@ func (s *Server) deviceConfig(ctx context.Context, name string) (string, error) 
 	if d.Kernel != kernel || d.Health.JobTag != "" {
 		return "", fmt.Errorf("%s is not on its known-good kernel right now, so its config can't be read; try again when it's back", name)
 	}
+	if err := s.may(theLab(labBuilder), v, toReadConfig); err != nil {
+		return "", err
+	}
 	var text string
 	if err := v.call(ctx, api.CmdConfig, "", nil, time.Minute, &text); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {

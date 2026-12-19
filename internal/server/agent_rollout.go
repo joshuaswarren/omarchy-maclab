@@ -376,7 +376,7 @@ func (s *Server) reconcileRollout() {
 		}
 		s.startBg(func() {
 			defer r.done(d.Name)
-			res, _, err := s.updateAgent(s.ctx, v, "the Agent rollout")
+			res, _, err := s.updateAgent(s.ctx, v, theLab(labRollout))
 			switch {
 			case err != nil:
 				s.log.Printf("agent rollout: %s did not take %s: %v", d.Name, short(sha), err)

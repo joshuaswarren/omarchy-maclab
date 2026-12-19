@@ -310,6 +310,8 @@ type Server struct {
 	// execRecorded, which only a test sets, runs once a lab exec's line is
 	// in the Exec record and before its command is queued for the Mac.
 	execRecorded func()
+	// asked, which only a test sets, hears each question put to may.
+	asked atomic.Pointer[func(who actor, v *dev, kind actKind)]
 
 	// bg tracks Server's background goroutines so Wait can drain them once
 	// ctx is cancelled.
@@ -2609,7 +2611,7 @@ func (s *Server) hPublish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := leaser(r)
-	if err := mayPublish(p, j); err != nil {
+	if err := s.may(actorOf(r), s.dev(j.Spec.Device), toPublish(j)); err != nil {
 		httpErr(w, statusOf(err), "%v", err)
 		return
 	}
@@ -2633,7 +2635,7 @@ func (s *Server) hCancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := leaser(r)
-	if err := mayCancel(p, j); err != nil {
+	if err := s.may(actorOf(r), s.dev(j.Spec.Device), toCancel(j)); err != nil {
 		httpErr(w, statusOf(err), "%v", err)
 		return
 	}

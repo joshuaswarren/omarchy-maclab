@@ -140,25 +140,8 @@ func (s *Server) changeWindow(v *dev, by Person, add bool, r window.Rule) error 
 // Mac. If wantDeviceID is non-empty, it must match v.d.ID so a stale form
 // cannot mutate a reused Mac name.
 func (s *Server) canChangeWindowLocked(v *dev, by Person, asAdmin bool, wantDeviceID string) (override bool, err error) {
-	if v.forgotten || v.d.State == api.StateLeft || !v.d.IsVolunteer() || by.Blocked || by.AccountID == 0 {
-		return false, refuse(http.StatusNotFound, "No Mac of yours has that name.")
-	}
-	if wantDeviceID != "" && v.d.ID != wantDeviceID {
-		return false, refuse(http.StatusConflict, "This Mac's enrollment changed; reload the page and try again.")
-	}
-	if asAdmin {
-		if !by.Admin {
-			return false, refuse(http.StatusNotFound, "No Mac of yours has that name.")
-		}
-		return true, nil
-	}
-	if v.d.VolunteerID == by.AccountID {
-		return false, nil
-	}
-	if by.Admin {
-		return true, nil
-	}
-	return false, refuse(http.StatusNotFound, "No Mac of yours has that name.")
+	err = s.mayLocked(actorFor(by), v, toChangeWindow(asAdmin, wantDeviceID, &override))
+	return override, err
 }
 
 func (s *Server) changeWindowWith(v *dev, by Person, add, replaceAlways bool, r window.Rule) error {
@@ -519,8 +502,8 @@ func (s *Server) hWindow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if c.Resume {
-		if !p.Admin || p.Blocked {
-			httpErr(w, http.StatusForbidden, "Clearing a site Pause on the API is an Admin override; Volunteers resume on My Macs.")
+		if err := s.may(actorFor(*p), v, toOverrideWindow("Clearing a site Pause on the API is an Admin override; Volunteers resume on My Macs.")); err != nil {
+			httpErr(w, statusOf(err), "%v", err)
 			return
 		}
 		if c.Add != "" || c.Remove != "" || c.Replace || len(c.Rules) > 0 {
@@ -535,8 +518,8 @@ func (s *Server) hWindow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if c.Replace || len(c.Rules) > 0 {
-		if !p.Admin || p.Blocked {
-			httpErr(w, http.StatusForbidden, "Replacing the weekly schedule on the API is an Admin override.")
+		if err := s.may(actorFor(*p), v, toOverrideWindow("Replacing the weekly schedule on the API is an Admin override.")); err != nil {
+			httpErr(w, statusOf(err), "%v", err)
 			return
 		}
 		if c.Remove != "" || (c.Add != "" && len(c.Rules) > 0) {
@@ -680,12 +663,7 @@ func (v *dev) siteCutOf(id string) string {
 // are for the Mac's own Volunteer, on a Mac still in the lab. Anyone else
 // is told what a Mac the lab does not have would be.
 func (s *Server) lends(v *dev, by Person) error {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if v.forgotten || v.d.State == api.StateLeft || !v.d.IsVolunteer() || by.Blocked || by.AccountID == 0 || v.d.VolunteerID != by.AccountID {
-		return refuse(http.StatusNotFound, "No Mac of yours has that name.")
-	}
-	return nil
+	return s.may(actorFor(by), v, toControlOwnMac)
 }
 
 // openUntilLocked is when a Volunteer's Mac's Availability window, open now,

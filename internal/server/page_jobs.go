@@ -262,6 +262,7 @@ func (s *Server) pJob(w http.ResponseWriter, r *http.Request) {
 // under its own status.
 func (s *Server) renderJob(w http.ResponseWriter, r *http.Request, j *api.Job, p Person, refused error) {
 	spec, res := j.Spec, j.Result
+	who, v := actorFor(p), s.dev(j.Spec.Device)
 	data := jobData{ID: j.ID, Mac: spec.Device, What: jobWhat(j), By: j.Maintainer, Says: j.Summary, Asked: whenDay(j.Created),
 		Kernel: spec.Kernel, Source: spec.Source, Build: spec.Build, BuildOpens: p.isMaintainer(), Cmdline: spec.Cmdline,
 		Timeout: spec.BootTimeoutSec, RetryOf: j.RetryOf, UnderLease: j.UnderLease, FellBack: res.FellBack, Recovery: res.Recovery}
@@ -278,7 +279,7 @@ func (s *Server) renderJob(w http.ResponseWriter, r *http.Request, j *api.Job, p
 	}
 	if data.Compare = compareViewOf(j); data.Compare != nil {
 		data.Compare.CanPublish = p.isMaintainer() && j.State == api.JobDone && j.Result.Compare.Published == nil
-		data.Compare.Waiting = data.Compare.Waiting && s.mayHands(p, j)
+		data.Compare.Waiting = data.Compare.Waiting && s.may(who, v, toPressDone(j)) == nil
 	}
 	page := web.Page{Title: "Job " + j.ID, Nav: "jobs"}
 	if refused != nil {
@@ -296,8 +297,8 @@ func (s *Server) renderJob(w http.ResponseWriter, r *http.Request, j *api.Job, p
 	if res.Booted {
 		data.BootedIn = took(time.Duration(res.BootSeconds * float64(time.Second)))
 	}
-	data.CanCancel, data.CancelSentence = !done && mayCancel(p, j) == nil, cancelSentence(j)
-	data.Retry = done && p.OnMTeam() && (spec.Compare == nil || p.isMaintainer()) && spec.Performance == nil
+	data.CanCancel, data.CancelSentence = !done && s.may(who, v, toCancel(j)) == nil, cancelSentence(j)
+	data.Retry = done && s.may(who, v, toBeOfferedRetry(j)) == nil && spec.Performance == nil
 
 	names := []string{"boot-health"}
 	for _, t := range spec.Tests {
@@ -363,7 +364,7 @@ func (s *Server) renderJob(w http.ResponseWriter, r *http.Request, j *api.Job, p
 			}
 		case api.ReportNotPublished:
 			omt.Note = o.PublishNote
-			omt.CanPublish = done && o.KnownGood && spec.InstalledManifest == "" && spec.Mesa == nil && !s.Preview() && mayPublish(p, j) == nil
+			omt.CanPublish = done && o.KnownGood && spec.InstalledManifest == "" && spec.Mesa == nil && !s.Preview() && s.may(who, v, toPublish(j)) == nil
 		}
 		data.OMT = omt
 	}
@@ -379,7 +380,7 @@ func (s *Server) pJobCancel(w http.ResponseWriter, r *http.Request) {
 	if j == nil {
 		return
 	}
-	if err := mayCancel(p, j); err != nil {
+	if err := s.may(actorFor(p), s.dev(j.Spec.Device), toCancel(j)); err != nil {
 		s.renderJob(w, r, j, p, err)
 		return
 	}
@@ -417,7 +418,7 @@ func (s *Server) pJobPublish(w http.ResponseWriter, r *http.Request) {
 	if j == nil {
 		return
 	}
-	err := mayPublish(p, j)
+	err := s.may(actorFor(p), s.dev(j.Spec.Device), toPublish(j))
 	if err == nil && j.State != api.JobDone {
 		err = refuse(409, "job %s is still %s", j.ID, j.State)
 	}

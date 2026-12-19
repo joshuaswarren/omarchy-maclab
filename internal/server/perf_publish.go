@@ -245,8 +245,8 @@ ORDER BY c.mac, c.set_name, c.side, c.target, c.metric`))
 // headline, or leave it. It changes only the kind its published values
 // carry, never what is published.
 func (s *Server) setCounted(v *dev, by Person, counted bool) error {
-	if !by.isMaintainer() {
-		return refuse(http.StatusForbidden, "Only a Maintainer marks a Mac Counted.")
+	if err := s.may(actorFor(by), v, toMarkCounted); err != nil {
+		return err
 	}
 	v.mu.Lock()
 	switch {

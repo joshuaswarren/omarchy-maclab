@@ -229,13 +229,13 @@ func (s *Server) hLabSignIn(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength != 0 && !decodeBody(w, r, 1<<10, &req) {
 		return
 	}
-	var p *Person
+	var who actor
 	if u != nil {
-		p = &u.Person
+		who = actorFor(u.Person)
 	}
 	err := s.labSignsIn()
 	if err == nil {
-		err = s.maySignIn(v, p)
+		err = s.may(who, v, toSignIn)
 	}
 	if err == nil {
 		v.mu.Lock()
@@ -250,7 +250,7 @@ func (s *Server) hLabSignIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := v.snapshot()
-	t := &labSignIn{id: randHex(24), mac: d.Name, device: d.ID, accountID: p.AccountID, handle: p.Handle, replace: req.Replace,
+	t := &labSignIn{id: randHex(24), mac: d.Name, device: d.ID, accountID: who.AccountID, handle: who.Handle, replace: req.Replace,
 		expires: s.now().Add(stateTTL), done: make(chan struct{}),
 		tokenHash: hashSecret(bearer(r)), tokenID: u.token.ID, person: u.Person}
 	if !s.labSignIns.add(t, s.now()) {
@@ -356,7 +356,7 @@ func (s *Server) labSignIn(ctx context.Context, t *labSignIn, who githubIdentity
 		s.log.Printf("lab sign-in of %s as @%s: %v", t.mac, who.Login, err)
 		return refused("The lab could not read who you are. Try again.%s", unchanged)
 	}
-	if err := s.maySignIn(v, &p); err != nil {
+	if err := s.may(actorFor(p), v, toSignIn); err != nil {
 		return refused("%v", err)
 	}
 	// The handle is read before the Mac is asked, so that a refusal costs
@@ -427,7 +427,7 @@ func (s *Server) labSignIn(ctx context.Context, t *labSignIn, who githubIdentity
 		s.log.Printf("lab sign-in of %s as @%s: %v", t.mac, who.Login, err)
 		return refused("The lab could not read who you are. Try again.%s", unchanged)
 	}
-	if err := s.maySignIn(v, &p); err != nil {
+	if err := s.may(actorFor(p), v, toSignIn); err != nil {
 		return refused("%v", err)
 	}
 	if v.snapshot().ID != t.device {

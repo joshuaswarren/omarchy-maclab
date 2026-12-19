@@ -271,7 +271,7 @@ func (s *Server) renderMac(w http.ResponseWriter, r *http.Request, v *dev, tab s
 		data.Flash, page.Status = refused.Error(), statusOf(refused)
 	}
 	if id := s.handsWaiting(v); id != "" {
-		if j, err := s.store.job(id); err == nil && s.mayHands(p, j) {
+		if j, err := s.store.job(id); err == nil && s.may(who, v, toPressDone(j)) == nil {
 			data.Hands = id
 		}
 	}

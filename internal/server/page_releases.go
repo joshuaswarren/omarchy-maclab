@@ -202,7 +202,7 @@ func (s *Server) openRelease(me *Person, rel *api.Release) *releaseOpen {
 		switch v := s.dev(m.Mac); {
 		case v != nil && v.snapshot().IsVolunteer():
 			row.Never = "a Volunteer's Mac is never promoted"
-		case me.isMaintainer() && m.PassedRun != "" && (m.Promoted == nil || m.Promoted.Job != m.PassedRun):
+		case s.may(actorFor(*me), v, toPromote) == nil && m.PassedRun != "" && (m.Promoted == nil || m.Promoted.Job != m.PassedRun):
 			row.PromoteAction = "/releases/" + url.PathEscape(rel.Name) + "/macs/" + url.PathEscape(m.Mac) + "/promote"
 		}
 		o.Macs = append(o.Macs, row)

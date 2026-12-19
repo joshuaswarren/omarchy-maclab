@@ -85,7 +85,7 @@ func (s *Server) streamsTo(c caller, kind, device string) bool {
 	case kind == "serial":
 		return c.maintainer != ""
 	case (kind == "kevent" || kind == "screen") && c.team != "":
-		return s.mayDo(c, s.dev(device), actWatch) == nil
+		return s.may(actor{as: c}, s.dev(device), toWatch) == nil
 	}
 	return true
 }
@@ -245,7 +245,7 @@ func (s *Server) hScreenshot(w http.ResponseWriter, r *http.Request) {
 	if v == nil {
 		return
 	}
-	if err := s.mayDo(callerOf(r), v, actWatch); err != nil {
+	if err := s.may(actorOf(r), v, toWatch); err != nil {
 		httpErr(w, 409, "%v", err)
 		return
 	}
@@ -310,11 +310,7 @@ func (s *Server) hScreens(w http.ResponseWriter, r *http.Request) {
 // a Mac's kept screens: they see the fleet, and a Mac's screen only as
 // mayDo lets them watch it.
 func (s *Server) teamMayWatch(w http.ResponseWriter, r *http.Request, v *dev) bool {
-	c := callerOf(r)
-	if c.team == "" {
-		return true
-	}
-	if err := s.mayDo(c, v, actWatch); err != nil {
+	if err := s.may(actorOf(r), v, toSeeScreens); err != nil {
 		httpErr(w, 409, "%v", err)
 		return false
 	}
@@ -327,7 +323,7 @@ func (s *Server) hLogs(w http.ResponseWriter, r *http.Request) {
 	if v == nil {
 		return
 	}
-	if err := s.mayDo(callerOf(r), v, actWatch); err != nil {
+	if err := s.may(actorOf(r), v, toWatch); err != nil {
 		httpErr(w, 409, "%v", err)
 		return
 	}

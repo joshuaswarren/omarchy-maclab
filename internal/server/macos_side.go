@@ -296,8 +296,8 @@ func (s *Server) macOSWaiting(name string) *api.MacOSRun {
 // password and log in. The day's wait ends.
 func (s *Server) atTheMac(v *dev, p Person) (*api.MacOSRun, error) {
 	d := v.snapshot()
-	if !mayAtMac(p, d) {
-		return nil, refuse(403, "only %s's Volunteer or a Maintainer says they are at it", d.Name)
+	if err := s.may(actorFor(p), v, toSayAtMac); err != nil {
+		return nil, err
 	}
 	now := s.now()
 	run, err := s.macOS().change(d.Name, func(m *api.MacOSRun) error {
@@ -358,7 +358,7 @@ func (s *Server) hMacOSAtMac(w http.ResponseWriter, r *http.Request) {
 func (s *Server) pMacOSAtMac(w http.ResponseWriter, r *http.Request) {
 	v := s.dev(r.PathValue("name"))
 	p := leaser(r)
-	if v == nil || !mayAtMac(p, v.snapshot()) {
+	if v == nil || s.may(actorFor(p), v, toSayAtMac) != nil {
 		s.notFound(w, r)
 		return
 	}
@@ -378,7 +378,7 @@ func (s *Server) pMacOSAtMac(w http.ResponseWriter, r *http.Request) {
 // Mac, "" when it waits for nobody p may be.
 func (s *Server) macOSWaitWords(v *dev, p Person) string {
 	run := s.macOSWaiting(v.snapshot().Name)
-	if run == nil || run.Expires == nil || !mayAtMac(p, v.snapshot()) {
+	if run == nil || run.Expires == nil || s.may(actorFor(p), v, toSayAtMac) != nil {
 		return ""
 	}
 	return when(*run.Expires)

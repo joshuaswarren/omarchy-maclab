@@ -829,12 +829,9 @@ func (s *Server) hFreezeManifest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	by, at := leaser(r), s.now()
-	if !by.isMaintainer() {
-		names := slices.Sorted(maps.Keys(m.Macs))
-		if !slices.ContainsFunc(names, func(name string) bool { return s.leasesMac(by, name) }) {
-			httpErr(w, 403, "an M team member freezes a Release's manifest under their own Lease on one of its Macs (%s): `lab lease <mac>` first", strings.Join(names, ", "))
-			return
-		}
+	if err := s.may(actorOf(r), nil, toFreezeManifest(slices.Sorted(maps.Keys(m.Macs)))); err != nil {
+		httpErr(w, statusOf(err), "%v", err)
+		return
 	}
 	dir := s.frozenDir(release)
 	rel := filepath.Join("expected", m.Kernel.PayloadManifest) // a name Validate passed: it stays under expected/
@@ -996,7 +993,7 @@ func (s *Server) hFreezeEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	by := leaser(r)
-	if err := s.mayFreeze(v, by); err != nil {
+	if err := s.may(actorOf(r), v, toFreeze); err != nil {
 		httpErr(w, statusOf(err), "%v", err)
 		return
 	}
@@ -1096,11 +1093,8 @@ func (s *Server) hPromote(w http.ResponseWriter, r *http.Request) {
 // which says so when the Release is not qualified or its Qualification was
 // revoked. A Volunteer's Mac is never promoted.
 func (s *Server) promotion(ctx context.Context, by Person, release string, req promoteReq) (map[string]any, error) {
-	if !by.isMaintainer() {
-		return nil, refuse(403, "Promotion stays with Maintainers")
-	}
-	if v := s.dev(req.Device); v != nil && v.snapshot().IsVolunteer() {
-		return nil, refusedOnVolunteers("a Promotion", req.Device)
+	if err := s.may(actorFor(by), s.dev(req.Device), toPromote); err != nil {
+		return nil, err
 	}
 	j, err := s.store.job(req.Job)
 	if err != nil {

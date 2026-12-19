@@ -142,7 +142,7 @@ func (s *Server) pComparePublish(w http.ResponseWriter, r *http.Request) {
 func (s *Server) pCompareDone(w http.ResponseWriter, r *http.Request) {
 	p := leaser(r)
 	j, err := s.store.job(r.PathValue("id"))
-	if err != nil || j.Spec.Compare == nil || !s.mayHands(p, j) {
+	if err != nil || j.Spec.Compare == nil || s.may(actorFor(p), s.dev(j.Spec.Device), toPressDone(j)) != nil {
 		s.notFound(w, r)
 		return
 	}

@@ -243,7 +243,7 @@ func (v *dev) perfIdleLocked(length time.Duration) string {
 		return fmt.Sprintf("it is %s", d.State)
 	case d.ActiveJob != "":
 		return "it runs job " + d.ActiveJob
-	case v.liveLeaseLocked() != nil:
+	case v.s.mayLocked(theLab(labPerfRun), v, toSchedule) != nil:
 		return "it is leased"
 	case v.perfClaim != "":
 		return "a Performance run claims it"

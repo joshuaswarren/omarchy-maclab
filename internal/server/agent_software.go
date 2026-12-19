@@ -168,7 +168,7 @@ func (s *Server) hAgentUpdate(w http.ResponseWriter, r *http.Request) {
 	if v == nil {
 		return
 	}
-	res, status, err := s.updateAgent(r.Context(), v, callerOf(r).maintainer)
+	res, status, err := s.updateAgent(r.Context(), v, actorOf(r))
 	if err != nil {
 		httpErr(w, status, "%v", err)
 		return
@@ -177,14 +177,14 @@ func (s *Server) hAgentUpdate(w http.ResponseWriter, r *http.Request) {
 }
 
 // updateAgent has v, idle, take the lab's lab-agent: for `lab agent-update`
-// or the Agent rollout, by says which. A refusal comes with its HTTP status.
-func (s *Server) updateAgent(ctx context.Context, v *dev, by string) (api.AgentUpdate, int, error) {
+// or the Agent rollout, who says which. A refusal comes with its HTTP status.
+func (s *Server) updateAgent(ctx context.Context, v *dev, who actor) (api.AgentUpdate, int, error) {
 	_, signed := s.agentSig()
 	mark := &agentUpdating{}
 	v.mu.Lock()
 	d := v.d
 	hold := cmp.Or(v.updateHold, agentUpdateWait)
-	why := v.notUpdatableLocked(signed)
+	why := v.notUpdatableBy(who, signed)
 	if why == "" {
 		why = s.rolloutRefusalLocked(v)
 	}
@@ -224,14 +224,20 @@ func (s *Server) updateAgent(ctx context.Context, v *dev, by string) (api.AgentU
 	// By then the guard has returned a Mac whose new lab-agent did not run
 	// well; one that never switched (it said why in its log) is let go too.
 	s.after(agentSwitchWait, func() { v.endUpdating(mark) })
-	s.log.Printf("%s: lab-agent %s -> %s (%s) by %s", d.Name, res.From, res.To, short(res.ToSHA256), by)
+	s.log.Printf("%s: lab-agent %s -> %s (%s) by %s", d.Name, res.From, res.To, short(res.ToSHA256), cmp.Or(string(who.lab), who.as.maintainer))
 	return res, 200, nil
 }
 
-// notUpdatableLocked is why lab agent-update cannot update v now, or "".
+// notUpdatableLocked is why the Agent rollout cannot update v now, or "".
 // Caller holds v.mu.
 func (v *dev) notUpdatableLocked(signed bool) string {
-	d, lease := v.d, v.liveLeaseLocked()
+	return v.notUpdatableBy(theLab(labRollout), signed)
+}
+
+// notUpdatableBy is why who, with lab agent-update or as the Agent rollout,
+// cannot update v now, or "". Caller holds v.mu.
+func (v *dev) notUpdatableBy(who actor, signed bool) string {
+	d, leased := v.d, v.s.mayLocked(who, v, toUpdateAgent)
 	switch {
 	case !signed:
 		return "this lab has no signed lab-agent to hand out: it was not Deployed from a Lab release"
@@ -239,8 +245,8 @@ func (v *dev) notUpdatableLocked(signed bool) string {
 		return fmt.Sprintf("%s: %s already", d.Name, agentBeingUpdated)
 	case d.ActiveJob != "":
 		return fmt.Sprintf("%s is not idle: job %s runs on it. lab agent-update waits for no job and no Lease", d.Name, d.ActiveJob)
-	case lease != nil:
-		return fmt.Sprintf("%s is not idle: %s holds a Lease on it until %s. lab agent-update waits for no job and no Lease", d.Name, lease.Who(), lease.Expires.Format(time.TimeOnly))
+	case leased != nil:
+		return leased.Error()
 	case v.proving:
 		return fmt.Sprintf("%s is not idle: a Proving reset of it is under way. lab agent-update waits for no job and no Lease", d.Name)
 	case v.cleaning:
