@@ -9,11 +9,11 @@ import (
 	"net/http"
 
 	"github.com/omacom/omarchy-maclab/internal/api"
-	"github.com/omacom/omarchy-maclab/internal/web"
+	"github.com/omacom/omarchy-maclab/internal/roles"
 )
 
 func init() {
-	addPage("POST /my-macs/{name}/macos", web.SignedIn, (*Server).pSetUpMacOS)
+	addPage("POST /my-macs/{name}/macos", roles.SignedIn, (*Server).pSetUpMacOS)
 }
 
 // macOSLine is the one-time line a card shows once.

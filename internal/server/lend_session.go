@@ -43,6 +43,8 @@ import (
 
 	"github.com/omacom/omarchy-maclab/internal/api"
 	"github.com/omacom/omarchy-maclab/internal/reports"
+	"github.com/omacom/omarchy-maclab/internal/roles"
+	"github.com/omacom/omarchy-maclab/internal/terms"
 	"github.com/omacom/omarchy-maclab/internal/web"
 )
 
@@ -65,10 +67,10 @@ const (
 var errLendExpired = errors.New("lend session expired")
 
 func init() {
-	addPage("GET /lend/confirm", web.SignedIn, (*Server).pLendConfirm)
-	addPage("POST /lend/confirm", web.SignedIn, (*Server).pLendConfirmLookup)
-	addPage("POST /lend/confirm/approve", web.SignedIn, (*Server).pLendConfirmApprove)
-	addPage("POST /lend/confirm/cancel", web.SignedIn, (*Server).pLendConfirmCancel)
+	addPage("GET /lend/confirm", roles.SignedIn, (*Server).pLendConfirm)
+	addPage("POST /lend/confirm", roles.SignedIn, (*Server).pLendConfirmLookup)
+	addPage("POST /lend/confirm/approve", roles.SignedIn, (*Server).pLendConfirmApprove)
+	addPage("POST /lend/confirm/cancel", roles.SignedIn, (*Server).pLendConfirmCancel)
 }
 
 type lendSession struct {
@@ -672,7 +674,7 @@ type lendConfirmPage struct {
 	ModelID            string
 	ModelName          string
 	Name               string
-	Terms              web.Text
+	Terms              terms.Text
 	ReplacingHandle    string
 	ReplacingAccountID int64
 	ReplacingSignedAt  int64

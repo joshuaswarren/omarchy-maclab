@@ -8,12 +8,13 @@ import (
 	"net/http"
 
 	"github.com/omacom/omarchy-maclab/internal/api"
+	"github.com/omacom/omarchy-maclab/internal/roles"
 	"github.com/omacom/omarchy-maclab/internal/web"
 )
 
 func init() {
-	addPage("GET /builds/sets", web.Maintainers, (*Server).pSets)
-	addPage("GET /builds/sets/{name}", web.Maintainers, (*Server).pSet)
+	addPage("GET /builds/sets", roles.Maintainers, (*Server).pSets)
+	addPage("GET /builds/sets/{name}", roles.Maintainers, (*Server).pSet)
 }
 
 type setRow struct {

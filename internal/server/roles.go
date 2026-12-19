@@ -24,7 +24,7 @@ import (
 
 	"github.com/omacom/omarchy-maclab/internal/api"
 	"github.com/omacom/omarchy-maclab/internal/reports"
-	"github.com/omacom/omarchy-maclab/internal/web"
+	"github.com/omacom/omarchy-maclab/internal/roles"
 )
 
 // blockedSentence is all a Blocked person is told, wherever they meet the
@@ -33,18 +33,18 @@ const blockedSentence = reports.BlockedSentence
 
 // Role is the person's kind as the interface's table has it. A Blocked
 // person signs in nowhere, so it is never asked of one in earnest.
-func (p Person) Role() web.Kind {
+func (p Person) Role() roles.Kind {
 	switch {
 	case p.Admin:
-		return web.Admin
+		return roles.Admin
 	case p.Maintainer:
-		return web.Maintainer
+		return roles.Maintainer
 	case p.MTeam:
-		return web.MTeam
+		return roles.MTeam
 	case p.Volunteer:
-		return web.External
+		return roles.External
 	}
-	return web.NoRole
+	return roles.NoRole
 }
 
 // OnMTeam reports whether the person is on the Omarchy M team: by the mark,

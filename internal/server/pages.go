@@ -14,12 +14,13 @@ import (
 	"strings"
 
 	"github.com/omacom/omarchy-maclab/internal/api"
+	"github.com/omacom/omarchy-maclab/internal/roles"
 	"github.com/omacom/omarchy-maclab/internal/web"
 )
 
 type pageRoute struct {
 	pattern string
-	who     web.Access
+	who     roles.Access
 	h       func(*Server, http.ResponseWriter, *http.Request)
 }
 
@@ -27,7 +28,7 @@ var pageRoutes []pageRoute
 
 // addPage adds a page's route, or the route of an action on a page, and who
 // may reach it. A page's own file calls it from init.
-func addPage(pattern string, who web.Access, h func(*Server, http.ResponseWriter, *http.Request)) {
+func addPage(pattern string, who roles.Access, h func(*Server, http.ResponseWriter, *http.Request)) {
 	pageRoutes = append(pageRoutes, pageRoute{pattern, who, h})
 }
 
@@ -37,8 +38,8 @@ func (s *Server) pageHandler(p pageRoute) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		switch kind := s.viewerOf(r).Kind; {
 		case p.who.Allows(kind):
-			p.h(s, w, r.WithContext(context.WithValue(r.Context(), publicPageKey{}, p.who.Allows(web.SignedOut))))
-		case kind == web.SignedOut && s.cfg.GitHub != nil:
+			p.h(s, w, r.WithContext(context.WithValue(r.Context(), publicPageKey{}, p.who.Allows(roles.SignedOut))))
+		case kind == roles.SignedOut && s.cfg.GitHub != nil:
 			to := "/sign-in"
 			if r.Method == http.MethodGet || r.Method == http.MethodHead {
 				to += "?return=" + url.QueryEscape(s.basePath()+r.URL.RequestURI())
@@ -68,10 +69,10 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, p w
 	// The Sign in link comes back to the page, without its query: a query
 	// can carry a secret, as a report's deletion link does.
 	req := web.Request{Viewer: s.viewerOf(r), Path: s.basePath() + r.URL.EscapedPath(), Preview: s.Preview()}
-	if web.MTeamUp.Allows(req.Viewer.Kind) {
+	if roles.MTeamUp.Allows(req.Viewer.Kind) {
 		req.Fleet = s.fleet()
 	}
-	if web.Maintainers.Allows(req.Viewer.Kind) {
+	if roles.Maintainers.Allows(req.Viewer.Kind) {
 		req.PendingRequests = s.pendingRequests()
 	}
 	if err := s.site.Render(w, name, req, p); err != nil {

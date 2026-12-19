@@ -14,19 +14,20 @@ import (
 	"strings"
 	"time"
 
+	"github.com/omacom/omarchy-maclab/internal/roles"
 	"github.com/omacom/omarchy-maclab/internal/web"
 )
 
 func init() {
-	addPage("GET /people", web.Maintainers, (*Server).pPeople)
-	addPage("POST /people/mark", web.Maintainers, (*Server).pMarkHandle)
-	addPage("POST /people/{id}/m-team", web.Maintainers, onPerson((*Server).markMTeam))
-	addPage("POST /people/{id}/m-team/remove", web.Maintainers, (*Server).pUnmarkMTeam)
-	addPage("POST /people/{id}/maintainer", web.Admins, onPerson((*Server).makeMaintainer))
-	addPage("POST /people/{id}/maintainer/remove", web.Admins, (*Server).pRemoveMaintainer)
-	addPage("POST /people/{id}/block", web.Maintainers, (*Server).pBlock)
-	addPage("POST /people/{id}/unblock", web.Maintainers, onPerson((*Server).unblock))
-	addPage("POST /people/{id}/leases/{mac}/end", web.Maintainers, (*Server).pEndLease)
+	addPage("GET /people", roles.Maintainers, (*Server).pPeople)
+	addPage("POST /people/mark", roles.Maintainers, (*Server).pMarkHandle)
+	addPage("POST /people/{id}/m-team", roles.Maintainers, onPerson((*Server).markMTeam))
+	addPage("POST /people/{id}/m-team/remove", roles.Maintainers, (*Server).pUnmarkMTeam)
+	addPage("POST /people/{id}/maintainer", roles.Admins, onPerson((*Server).makeMaintainer))
+	addPage("POST /people/{id}/maintainer/remove", roles.Admins, (*Server).pRemoveMaintainer)
+	addPage("POST /people/{id}/block", roles.Maintainers, (*Server).pBlock)
+	addPage("POST /people/{id}/unblock", roles.Maintainers, onPerson((*Server).unblock))
+	addPage("POST /people/{id}/leases/{mac}/end", roles.Maintainers, (*Server).pEndLease)
 }
 
 const recordShown = 200
@@ -186,7 +187,7 @@ func (s *Server) showPeople(w http.ResponseWriter, r *http.Request, status int, 
 		if kind != "" && kindID(k) != kind && id != open {
 			continue
 		}
-		row := personRow{knownPerson: k, You: k.AccountID == me.AccountID, Twin: called[strings.ToLower(k.Handle)] > 1, Badge: k.Role().Badge(), BadgeClass: k.Role().BadgeClass(),
+		row := personRow{knownPerson: k, You: k.AccountID == me.AccountID, Twin: called[strings.ToLower(k.Handle)] > 1, Badge: web.Badge(k.Role()), BadgeClass: web.BadgeClass(k.Role()),
 			Macs: s.macsLentBy(k.AccountID), Leases: s.leasesOf(k.Person), SignedIn: signedIn[k.AccountID], Counted: k.OnMTeam(), Seen: "not signed in yet"}
 		if k.Blocked {
 			row.Badge, row.BadgeClass = "Blocked", "kind-blocked"

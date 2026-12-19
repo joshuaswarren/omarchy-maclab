@@ -15,15 +15,16 @@ import (
 	"time"
 
 	"github.com/omacom/omarchy-maclab/internal/api"
+	"github.com/omacom/omarchy-maclab/internal/roles"
 	"github.com/omacom/omarchy-maclab/internal/web"
 )
 
 func init() {
-	addPage("GET /jobs", web.MTeamUp, (*Server).pJobs)
-	addPage("GET /jobs/{id}", web.SignedIn, (*Server).pJob)
-	addPage("POST /jobs/{id}/cancel", web.MTeamUp, (*Server).pJobCancel)
-	addPage("POST /jobs/{id}/retry", web.MTeamUp, (*Server).pJobRetry)
-	addPage("POST /jobs/{id}/publish", web.MTeamUp, (*Server).pJobPublish)
+	addPage("GET /jobs", roles.MTeamUp, (*Server).pJobs)
+	addPage("GET /jobs/{id}", roles.SignedIn, (*Server).pJob)
+	addPage("POST /jobs/{id}/cancel", roles.MTeamUp, (*Server).pJobCancel)
+	addPage("POST /jobs/{id}/retry", roles.MTeamUp, (*Server).pJobRetry)
+	addPage("POST /jobs/{id}/publish", roles.MTeamUp, (*Server).pJobPublish)
 }
 
 // jobsShown is how many jobs Jobs lists, newest first.

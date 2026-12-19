@@ -130,7 +130,12 @@ type listening struct {
 
 func listenLab(t *testing.T) *listening {
 	t.Helper()
-	s := aliasServer(t, nil)
+	return listenTo(t, aliasServer(t, nil))
+}
+
+// listenTo serves s on both listeners.
+func listenTo(t *testing.T, s *Server) *listening {
+	t.Helper()
 	lc := ListenConfig{Addr: "127.0.0.1:0", Socket: filepath.Join(shortDir(t), "labd.sock")}
 	hs, err := lc.Server(s.Handler())
 	if err != nil {

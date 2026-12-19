@@ -6,12 +6,13 @@ import (
 	"strings"
 
 	"github.com/omacom/omarchy-maclab/internal/reports"
+	"github.com/omacom/omarchy-maclab/internal/roles"
 	"github.com/omacom/omarchy-maclab/internal/web"
 )
 
 func init() {
-	addPage("GET /models", web.Anyone, (*Server).pModels)
-	addPage("GET /models/{board}", web.Anyone, (*Server).pModel)
+	addPage("GET /models", roles.Anyone, (*Server).pModels)
+	addPage("GET /models/{board}", roles.Anyone, (*Server).pModel)
 }
 
 type badgeView struct{ State, Label string }

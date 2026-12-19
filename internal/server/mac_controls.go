@@ -16,17 +16,17 @@ import (
 	"time"
 
 	"github.com/omacom/omarchy-maclab/internal/api"
-	"github.com/omacom/omarchy-maclab/internal/web"
+	"github.com/omacom/omarchy-maclab/internal/roles"
 )
 
 func init() {
-	addPage("POST /my-macs/{name}/pause", web.SignedIn, (*Server).pPauseMac)
-	addPage("POST /my-macs/{name}/resume", web.SignedIn, controlOf((*Server).resumeMac))
-	addPage("POST /my-macs/{name}/limit", web.SignedIn, (*Server).pLimitMac)
-	addPage("POST /my-macs/{name}/remove-limit", web.SignedIn, controlOf((*Server).unlimitMac))
-	addPage("POST /my-macs/{name}/leave", web.SignedIn, (*Server).pLeaveMac)
-	addPage("POST /my-macs/{name}/window", web.SignedIn, (*Server).pWindowMac)
-	addPage("POST /people/{id}/enrollments/{mac}/end", web.Maintainers, (*Server).pEndEnrollment)
+	addPage("POST /my-macs/{name}/pause", roles.SignedIn, (*Server).pPauseMac)
+	addPage("POST /my-macs/{name}/resume", roles.SignedIn, controlOf((*Server).resumeMac))
+	addPage("POST /my-macs/{name}/limit", roles.SignedIn, (*Server).pLimitMac)
+	addPage("POST /my-macs/{name}/remove-limit", roles.SignedIn, controlOf((*Server).unlimitMac))
+	addPage("POST /my-macs/{name}/leave", roles.SignedIn, (*Server).pLeaveMac)
+	addPage("POST /my-macs/{name}/window", roles.SignedIn, (*Server).pWindowMac)
+	addPage("POST /people/{id}/enrollments/{mac}/end", roles.Maintainers, (*Server).pEndEnrollment)
 }
 
 // myMac is the Mac a button of My Macs names, when the person signed in on

@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/omacom/omarchy-maclab/internal/api"
-	"github.com/omacom/omarchy-maclab/internal/web"
+	"github.com/omacom/omarchy-maclab/internal/terms"
 )
 
 // A change of terms (spec 14, decision 7): from the moment new terms take
@@ -20,7 +20,7 @@ import (
 // The M team and the Maintainers accept nothing.
 
 // newTerms are terms other than the shipped ones, as a Deploy brings.
-var newTerms = web.Text{Body: "Omarchy Mac Lab: the terms for a Volunteer's Mac\n2026-12-01\n\n1. Test machines only.\n", Date: "2026-12-01",
+var newTerms = terms.Text{Body: "Omarchy Mac Lab: the terms for a Volunteer's Mac\n2026-12-01\n\n1. Test machines only.\n", Date: "2026-12-01",
 	SHA256: "1111111111111111111111111111111111111111111111111111111111111111"}
 
 // termsLab is a lab with two Macs lent by Linus, who is External, and one
@@ -37,7 +37,7 @@ func termsLab(t *testing.T) (*signInLab, *ntfyCatcher) {
 	}{{"vol-air", linusID}, {"vol-pro", linusID}, {"team-air", graceID}} {
 		v := l.lentMac(m.name, m.by, api.AccessQualification, l.s.now().Add(6*time.Hour))
 		v.mu.Lock()
-		v.d.TermsSHA256, v.d.TermsAccepted = web.Terms().SHA256, l.s.now().Add(-24*time.Hour)
+		v.d.TermsSHA256, v.d.TermsAccepted = terms.Shipped().SHA256, l.s.now().Add(-24*time.Hour)
 		v.d.Enrollment.NtfyTopic = m.name + "-topic"
 		v.saveLocked()
 		v.mu.Unlock()

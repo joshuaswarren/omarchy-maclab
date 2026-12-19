@@ -36,6 +36,7 @@ import (
 	"github.com/omacom/omarchy-maclab/internal/api"
 	"github.com/omacom/omarchy-maclab/internal/oob"
 	"github.com/omacom/omarchy-maclab/internal/reports"
+	"github.com/omacom/omarchy-maclab/internal/terms"
 	"github.com/omacom/omarchy-maclab/internal/web"
 )
 
@@ -299,7 +300,7 @@ type Server struct {
 
 	// shippedTerms, which only a test sets, stands in for the terms shipped
 	// with this Lab release.
-	shippedTerms atomic.Pointer[web.Text]
+	shippedTerms atomic.Pointer[terms.Text]
 	// macosSet, which only a test sets, stands in for the Benchmark set a
 	// Mac's macOS result is taken of (default sets.Current).
 	macosSet atomic.Pointer[func() (*sets.Set, error)]
@@ -1090,7 +1091,8 @@ func (s *Server) routes() []route {
 		{"GET /install/lab", anyone, s.hInstallLab},
 		{"GET /reports/{id}", anyone, s.hReportPage},
 		{"GET /reports/{id}/deletion", anyone, s.hReportDeletion},
-		{"POST /reports/{id}", anyone, s.hReportDelete},
+		{"POST /reports/{id}/deletion", anyone, s.hReportDelete},
+		{"POST /reports/{id}", anyone, s.hReportDeleteOldWay},
 		// healthz answers that labd is up, to anyone: a Kubernetes probe. It
 		// says nothing else.
 		{"GET /healthz", anyone, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok\n") }},

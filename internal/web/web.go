@@ -1,7 +1,7 @@
 // Package web is the lab's interface: one header and one footer around
-// every page, the files those pages load, and the text of /terms. It is
-// compiled into labd whole and knows nothing of labd's data: the server
-// says who is looking and hands each page its facts.
+// every page, and the files those pages load. It is compiled into labd
+// whole and knows nothing of labd's data: the server says who is looking
+// and hands each page its facts.
 //
 // A page is one file under templates/ that defines "main" and, if it wants
 // something in the document's head, "head"; it is named by its path there
@@ -19,63 +19,22 @@ import (
 	"net/url"
 	"path"
 	"strings"
+
+	"github.com/omacom/omarchy-maclab/internal/roles"
 )
 
 //go:embed all:templates
 var templateFiles embed.FS
 
-// Kind is who is looking at a page, in the order of the interface's table.
-type Kind int
-
-const (
-	SignedOut Kind = iota
-	NoRole
-	External
-	MTeam
-	Maintainer
-	Admin
-)
-
-// Kinds are the six viewers.
-var Kinds = []Kind{SignedOut, NoRole, External, MTeam, Maintainer, Admin}
-
-func (k Kind) String() string {
-	return [...]string{"Signed out", "Signed in, no role", "External volunteer", "M team member", "Maintainer", "Admin"}[k]
-}
-
 // Badge is the kind as the header's outline badge says it.
-func (k Kind) Badge() string {
+func Badge(k roles.Kind) string {
 	return [...]string{"", "no role", "External volunteer", "M team", "Maintainer", "Admin"}[k]
 }
 
 // BadgeClass colours the badge.
-func (k Kind) BadgeClass() string {
+func BadgeClass(k roles.Kind) string {
 	return [...]string{"", "kind-none", "kind-external", "kind-mteam", "kind-maintainer", "kind-admin"}[k]
 }
-
-// Access is the set of kinds that may open a page.
-type Access uint8
-
-func only(kinds ...Kind) Access {
-	var a Access
-	for _, k := range kinds {
-		a |= 1 << k
-	}
-	return a
-}
-
-var (
-	Anyone      = only(Kinds...)
-	SignedIn    = only(NoRole, External, MTeam, Maintainer, Admin)
-	NoRoleOnly  = only(NoRole)
-	Volunteers  = only(External)
-	MTeamUp     = only(MTeam, Maintainer, Admin)
-	Maintainers = only(Maintainer, Admin)
-	Admins      = only(Admin)
-)
-
-// Allows reports whether a viewer of kind k may open the page.
-func (a Access) Allows(k Kind) bool { return a&(1<<k) != 0 }
 
 // NavItem is one link of the header.
 type NavItem struct {
@@ -114,15 +73,15 @@ var (
 const OwnPage = "/me"
 
 // LabNav is row 2 for a viewer of kind k: the lab pages that kind may open.
-func LabNav(k Kind) []NavItem {
+func LabNav(k roles.Kind) []NavItem {
 	switch k {
-	case NoRole:
+	case roles.NoRole:
 		return []NavItem{navLend}
-	case External:
+	case roles.External:
 		return []NavItem{navMyMacs}
-	case MTeam:
+	case roles.MTeam:
 		return []NavItem{navMacs, navJobs, navReleases}
-	case Maintainer, Admin:
+	case roles.Maintainer, roles.Admin:
 		return []NavItem{navMacs, navJobs, navCompares, navBuilds, navReleases, navPeople}
 	}
 	return nil
@@ -135,11 +94,14 @@ type Fleet struct {
 
 // Viewer is who a page is rendered for.
 type Viewer struct {
-	Kind   Kind
+	Kind   roles.Kind
 	Handle string
 	// CSRF is the token the viewer's forms carry; "" signed out.
 	CSRF string
 }
+
+func (v Viewer) Badge() string      { return Badge(v.Kind) }
+func (v Viewer) BadgeClass() string { return BadgeClass(v.Kind) }
 
 // Request is what the server knows of one request for a page.
 type Request struct {
@@ -245,11 +207,11 @@ func (v view) Row2() []NavItem {
 	return items
 }
 
-func (v view) SignedIn() bool { return v.Viewer.Kind != SignedOut }
+func (v view) SignedIn() bool { return v.Viewer.Kind != roles.SignedOut }
 
 // ShowFleet is the fleet status, for the M team and up.
 func (v view) ShowFleet() *Fleet {
-	if MTeamUp.Allows(v.Viewer.Kind) {
+	if roles.MTeamUp.Allows(v.Viewer.Kind) {
 		return v.Fleet
 	}
 	return nil
@@ -342,7 +304,7 @@ func (s *Site) Render(w http.ResponseWriter, name string, req Request, p Page) e
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Content-Security-Policy", CSP)
-	if req.Viewer.Kind != SignedOut {
+	if req.Viewer.Kind != roles.SignedOut {
 		h.Set("Cache-Control", "private, no-store")
 	}
 	if p.Status != 0 {

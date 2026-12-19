@@ -10,14 +10,15 @@ import (
 
 	"github.com/omacom/omarchy-maclab/internal/api"
 	"github.com/omacom/omarchy-maclab/internal/reports"
+	"github.com/omacom/omarchy-maclab/internal/roles"
 	"github.com/omacom/omarchy-maclab/internal/web"
 )
 
 func init() {
-	addPage("GET /reports", web.Anyone, (*Server).pReports)
-	addPage("POST /reports/{id}/hide", web.Maintainers, (*Server).pHideReport)
-	addPage("POST /reports/{id}/show", web.Maintainers, (*Server).pShowReport)
-	addPage("POST /reports/{id}/delete", web.Maintainers, (*Server).pDeleteReport)
+	addPage("GET /reports", roles.Anyone, (*Server).pReports)
+	addPage("POST /reports/{id}/hide", roles.Maintainers, (*Server).pHideReport)
+	addPage("POST /reports/{id}/show", roles.Maintainers, (*Server).pShowReport)
+	addPage("POST /reports/{id}/delete", roles.Maintainers, (*Server).pDeleteReport)
 }
 
 type reportsPage struct {
@@ -78,7 +79,7 @@ func (s *Server) arrived(report *reports.Report) arrivedView {
 // maintains reports whether r comes from a Maintainer, who hides, shows and
 // deletes reports, reads the Hidden ones and sees how each arrived.
 func (s *Server) maintains(r *http.Request) bool {
-	return web.Maintainers.Allows(s.viewerOf(r).Kind)
+	return roles.Maintainers.Allows(s.viewerOf(r).Kind)
 }
 
 // everyReport is the Maintainers' list, newest first.
@@ -201,7 +202,7 @@ func issueOf(draft *reports.IssueDraft) *issueView {
 // issues drafts issues for a Maintainer; nil for anyone else, who sees no
 // issue link.
 func (s *Server) issues(r *http.Request, p *reports.Published) *reports.Issues {
-	if r == nil || !web.Maintainers.Allows(s.viewerOf(r).Kind) {
+	if r == nil || !roles.Maintainers.Allows(s.viewerOf(r).Kind) {
 		return nil
 	}
 	from := s.publicBase(r)

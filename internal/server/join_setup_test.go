@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"github.com/omacom/omarchy-maclab/internal/web"
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/omacom/omarchy-maclab/internal/agent"
 	"github.com/omacom/omarchy-maclab/internal/api"
+	"github.com/omacom/omarchy-maclab/internal/terms"
 )
 
 // yesTTY is the terminal of a person who types what they were told to.
@@ -69,8 +69,8 @@ func TestTheTypedYesIsRecordedWithThePersonTheMacTheTimeAndTheTerms(t *testing.T
 	if err != nil {
 		t.Fatalf("setup: %v\n%s", err, strings.Join(said, "\n"))
 	}
-	terms := termsSum()
-	if shown := tty.out.String(); !strings.Contains(shown, "\n"+web.TermsLine+"\nType yes: ") {
+	sum := termsSum()
+	if shown := tty.out.String(); !strings.Contains(shown, "\n"+terms.Line+"\nType yes: ") {
 		t.Errorf("the terminal did not show the lab's terms and ask for yes:\n%.400s", shown)
 	}
 	v := l.s.dev("shelf-mac")
@@ -78,7 +78,7 @@ func TestTheTypedYesIsRecordedWithThePersonTheMacTheTimeAndTheTerms(t *testing.T
 		t.Fatal("the Mac is not in the lab")
 	}
 	d := v.snapshot()
-	if d.VolunteerID != graceID || d.Name != "shelf-mac" || d.TermsSHA256 != terms || !d.TermsAccepted.Equal(l.clock.Now()) {
+	if d.VolunteerID != graceID || d.Name != "shelf-mac" || d.TermsSHA256 != sum || !d.TermsAccepted.Equal(l.clock.Now()) {
 		t.Errorf("the acceptance on record: person %d, Mac %s, terms %s at %s", d.VolunteerID, d.Name, d.TermsSHA256, d.TermsAccepted)
 	}
 	if d.Kind != api.KindVolunteer || d.AccessLevel != api.AccessQualification || d.Publish {

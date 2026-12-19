@@ -23,13 +23,14 @@ import (
 
 	"github.com/omacom/omarchy-maclab/internal/api"
 	"github.com/omacom/omarchy-maclab/internal/reports"
+	"github.com/omacom/omarchy-maclab/internal/roles"
 	"github.com/omacom/omarchy-maclab/internal/web"
 )
 
 func init() {
-	addPage("GET /releases", web.MTeamUp, (*Server).pReleases)
-	addPage("POST /releases/{release}/verdict", web.MTeamUp, (*Server).pVerdict)
-	addPage("POST /releases/{release}/macs/{mac}/promote", web.Maintainers, (*Server).pPromote)
+	addPage("GET /releases", roles.MTeamUp, (*Server).pReleases)
+	addPage("POST /releases/{release}/verdict", roles.MTeamUp, (*Server).pVerdict)
+	addPage("POST /releases/{release}/macs/{mac}/promote", roles.Maintainers, (*Server).pPromote)
 }
 
 type releaseSet struct{ Name, Path string }

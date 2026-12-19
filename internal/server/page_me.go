@@ -15,27 +15,28 @@ import (
 	"strings"
 	"time"
 
+	"github.com/omacom/omarchy-maclab/internal/roles"
 	"github.com/omacom/omarchy-maclab/internal/web"
 )
 
 func init() {
-	addPage("GET /me", web.SignedIn, (*Server).pMe)
-	addPage("POST /me/tokens", web.SignedIn, (*Server).pMakeToken)
-	addPage("POST /me/tokens/{token}/revoke", web.SignedIn, (*Server).pRevokeOwnToken)
-	addPage("POST /me/tokens/{token}/renew", web.SignedIn, (*Server).pRenewToken)
-	addPage("POST /me/sign-out-everywhere", web.SignedIn, (*Server).pSignOutEverywhere)
-	addPage("POST /me/end-all-access", web.SignedIn, (*Server).pEndOwnAccess)
-	addPage("POST /people/{account}/tokens/{token}/revoke", web.Maintainers, (*Server).pRevokeToken)
-	addPage("POST /people/{account}/end-all-access", web.Maintainers, (*Server).pEndAccess)
+	addPage("GET /me", roles.SignedIn, (*Server).pMe)
+	addPage("POST /me/tokens", roles.SignedIn, (*Server).pMakeToken)
+	addPage("POST /me/tokens/{token}/revoke", roles.SignedIn, (*Server).pRevokeOwnToken)
+	addPage("POST /me/tokens/{token}/renew", roles.SignedIn, (*Server).pRenewToken)
+	addPage("POST /me/sign-out-everywhere", roles.SignedIn, (*Server).pSignOutEverywhere)
+	addPage("POST /me/end-all-access", roles.SignedIn, (*Server).pEndOwnAccess)
+	addPage("POST /people/{account}/tokens/{token}/revoke", roles.Maintainers, (*Server).pRevokeToken)
+	addPage("POST /people/{account}/end-all-access", roles.Maintainers, (*Server).pEndAccess)
 }
 
 // kindAllows is what each kind of person may do, in a sentence.
-var kindAllows = map[web.Kind]string{
-	web.NoRole:     "You see the public site, and can ask to lend a Mac.",
-	web.External:   "You lend your own Macs, up to 5, and see them and their jobs.",
-	web.MTeam:      "You see the whole fleet, lease a Mac and use it, and your Macs' runs are Verified runs.",
-	web.Maintainer: "You do everything on any Mac: baselines, Promotion, verdicts, Macs, builders, reports and People.",
-	web.Admin:      "You do everything a Maintainer does, and add and remove Maintainers.",
+var kindAllows = map[roles.Kind]string{
+	roles.NoRole:     "You see the public site, and can ask to lend a Mac.",
+	roles.External:   "You lend your own Macs, up to 5, and see them and their jobs.",
+	roles.MTeam:      "You see the whole fleet, lease a Mac and use it, and your Macs' runs are Verified runs.",
+	roles.Maintainer: "You do everything on any Mac: baselines, Promotion, verdicts, Macs, builders, reports and People.",
+	roles.Admin:      "You do everything a Maintainer does, and add and remove Maintainers.",
 }
 
 // mePage is what the own page's template reads.

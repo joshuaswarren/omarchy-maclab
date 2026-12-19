@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/omacom/omarchy-maclab/internal/reports"
-	"github.com/omacom/omarchy-maclab/internal/web"
+	"github.com/omacom/omarchy-maclab/internal/roles"
 )
 
 // Mac sign-in through labd's own front: the tunnel's socket, the Lab
@@ -427,7 +427,7 @@ func TestAFirstMacSignInMakesTheLabKnowThePersonAndGivesNothing(t *testing.T) {
 	if !l.known(linusID) {
 		t.Fatal("the lab does not know linus after his Mac signed in")
 	}
-	if p := l.who(linusID); p.Handle != "linus" || p.Role() != web.NoRole || p.MayLend() || p.OnMTeam() || p.Maintainer || p.Lend {
+	if p := l.who(linusID); p.Handle != "linus" || p.Role() != roles.NoRole || p.MayLend() || p.OnMTeam() || p.Maintainer || p.Lend {
 		t.Errorf("the first Mac sign-in made %+v", p)
 	}
 	if n := l.count(`SELECT count(*) FROM browser_sessions WHERE account_id = ?`, linusID); n != 0 {

@@ -18,8 +18,9 @@ import (
 	"time"
 
 	"github.com/omacom/omarchy-maclab/internal/api"
+	"github.com/omacom/omarchy-maclab/internal/roles"
 	"github.com/omacom/omarchy-maclab/internal/sshsig"
-	"github.com/omacom/omarchy-maclab/internal/web"
+	"github.com/omacom/omarchy-maclab/internal/terms"
 )
 
 // A model of the site's list: a laptop, and what the lab suggests naming it.
@@ -232,9 +233,9 @@ func TestLendAMacOpensWithTheTestMachineRuleTheTableThenTheTerms(t *testing.T) {
 		rule := at("Lend only a Test machine: a Mac with nothing on it, in Omarchy or in macOS, that you cannot afford to lose or to have read.")
 		table := at(`<tr><td><b>Qualification</b>`)
 		full, never := at(`<tr><td><b>Full</b>`), at(`<tr><td><b>Never</b>`)
-		terms := at(html.EscapeString(web.TermsLine))
-		if !(rule < table && table < full && full < never && never < terms) {
-			t.Errorf("%s: the rule (%d), the table (%d, %d, %d) and the terms (%d) are out of order", who, rule, table, full, never, terms)
+		line := at(html.EscapeString(terms.Line))
+		if !(rule < table && table < full && full < never && never < line) {
+			t.Errorf("%s: the rule (%d), the table (%d, %d, %d) and the terms (%d) are out of order", who, rule, table, full, never, line)
 		}
 		for _, piece := range []string{"A Hard reset", "Anything outside the Availability window or on battery", "Publishing its reports unless you turn that on",
 			"the M team's own included", "Availability window open (always)"} {
@@ -242,7 +243,7 @@ func TestLendAMacOpensWithTheTestMachineRuleTheTableThenTheTerms(t *testing.T) {
 				t.Errorf("%s: the page lacks %q", who, piece)
 			}
 		}
-		if strings.Contains(body, web.Terms().SHA256) {
+		if strings.Contains(body, terms.Shipped().SHA256) {
 			t.Errorf("%s: the page shows the terms' sha256", who)
 		}
 		if strings.Contains(body, "roll") && strings.Contains(body, "rolls the system back") {
@@ -494,7 +495,7 @@ func TestTheJoinCommandIsGoodForOneMacOnce(t *testing.T) {
 		d.TermsSHA256 != termsSum() || !d.TermsAccepted.Equal(l.clock.Now()) || d.VolunteerName != "" || d.Contact != "" {
 		t.Errorf("the Mac that joined: %+v", d)
 	}
-	if p := l.who(graceID); p.Role() != web.External {
+	if p := l.who(graceID); p.Role() != roles.External {
 		t.Errorf("lending a Mac, the person is %s", p.Role())
 	}
 	// Interrupted, the same Mac runs the command again; another still can't.

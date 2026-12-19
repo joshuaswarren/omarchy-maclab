@@ -29,11 +29,11 @@ import (
 	"github.com/omacom/omarchy-maclab/internal/agent/tests/bench/sets"
 	"github.com/omacom/omarchy-maclab/internal/api"
 	"github.com/omacom/omarchy-maclab/internal/perf"
-	"github.com/omacom/omarchy-maclab/internal/web"
+	"github.com/omacom/omarchy-maclab/internal/roles"
 )
 
 func init() {
-	addPage("POST /macs/{name}/macos/at-mac", web.SignedIn, (*Server).pMacOSAtMac)
+	addPage("POST /macs/{name}/macos/at-mac", roles.SignedIn, (*Server).pMacOSAtMac)
 }
 
 // macosScheduled labels the macOS runs labd queues itself.

@@ -4,7 +4,9 @@ package server
 // answered with, which work as the old site's did with only the host
 // changed. /reports/<public_id> is the report's page;
 // /reports/<public_id>/deletion?token=<secret> opens a confirmation, and the
-// report is deleted only when that is sent.
+// report is deleted only when that is sent. The confirmation and what
+// follows it are pages of their own (internal/linkpages), which take
+// nothing from internal/web.
 
 import (
 	"encoding/json"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/omacom/omarchy-maclab/catalogue"
+	"github.com/omacom/omarchy-maclab/internal/linkpages"
 	"github.com/omacom/omarchy-maclab/internal/reports"
 	"github.com/omacom/omarchy-maclab/internal/web"
 )
@@ -87,6 +90,9 @@ func (s *Server) deletionAsked(w http.ResponseWriter, r *http.Request, token str
 	return report
 }
 
+// hReportDeletion is what a deletion link opens: a question, on a page of
+// labd's own (internal/linkpages). Its form goes to the deletion address
+// itself, without the query that names the secret.
 func (s *Server) hReportDeletion(w http.ResponseWriter, r *http.Request) {
 	token := r.URL.Query().Get("token")
 	report := s.deletionAsked(w, r, token)
@@ -94,22 +100,46 @@ func (s *Server) hReportDeletion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	model, _ := member(report.Document(), "machine", "model").(string)
-	s.render(w, r, "reports/deletion", web.Page{Title: "Delete report", Nav: "reports", Public: true,
-		Data: struct{ Model, Uploaded, Action, Token, CSRF string }{
-			model, uploadedAt(report), s.basePath() + "/reports/" + report.PublicID, token, CSRFToken(r)}})
+	if err := linkpages.Ask(w, linkpages.Deletion{Lab: s.linkLab(), Action: s.basePath() + "/reports/" + report.PublicID + "/deletion",
+		Model: model, Uploaded: uploadedAt(report), Token: token, CSRF: CSRFToken(r)}); err != nil {
+		s.pageFailed(w, err)
+	}
 }
 
 // hReportDelete is the confirmation, sent: the form of the deletion page,
 // which carries the link's secret in its body.
 func (s *Server) hReportDelete(w http.ResponseWriter, r *http.Request) {
-	// Anyone may send this form: it must come whole soon, as a signed-in
-	// browser's must.
-	readBodyBy(w, r.Context(), time.Now().Add(formWait))
-	r.Body = http.MaxBytesReader(w, r.Body, formMax)
-	if err := r.ParseForm(); err != nil || r.PostForm.Get("_method") != "delete" {
+	if !confirmationRead(w, r) {
 		http.NotFound(w, r)
 		return
 	}
+	s.deleteByLink(w, r)
+}
+
+// hReportDeleteOldWay is the confirmation as the deletion page sent it
+// before, and the old site's did: to the report's own address, saying
+// _method=delete. A page opened or saved then still sends it so, and labd
+// takes it for as long as the report's address is labd's to answer.
+func (s *Server) hReportDeleteOldWay(w http.ResponseWriter, r *http.Request) {
+	if !confirmationRead(w, r) || r.PostForm.Get("_method") != "delete" {
+		http.NotFound(w, r)
+		return
+	}
+	s.deleteByLink(w, r)
+}
+
+// confirmationRead reads the form into r.PostForm and reports whether it
+// could. Anyone may send this form: it must come whole soon, as a signed-in
+// browser's must.
+func confirmationRead(w http.ResponseWriter, r *http.Request) bool {
+	readBodyBy(w, r.Context(), time.Now().Add(formWait))
+	r.Body = http.MaxBytesReader(w, r.Body, formMax)
+	return r.ParseForm() == nil
+}
+
+// deleteByLink deletes the report r names when the form it sent carries the
+// secret of that report's deletion link, in its body and nowhere else.
+func (s *Server) deleteByLink(w http.ResponseWriter, r *http.Request) {
 	token := r.PostForm.Get("token")
 	report := s.deletionAsked(w, r, token)
 	if report == nil {
@@ -123,8 +153,20 @@ func (s *Server) hReportDelete(w http.ResponseWriter, r *http.Request) {
 	default:
 		// The link is the credential: whoever sent it is not asked who they are.
 		s.reportDeleted(report, "whoever holds its deletion link", 0)
-		s.render(w, r, "reports/deleted", web.Page{Title: "Report deleted", Nav: "reports", Public: true})
+		if err := linkpages.Deleted(w, s.linkLab()); err != nil {
+			s.pageFailed(w, err)
+		}
 	}
+}
+
+// linkLab is where the deletion link's pages lead: the lab's home and its
+// terms, under the Lab address's prefix, and in Preview the live site.
+func (s *Server) linkLab() linkpages.Lab {
+	lab := linkpages.Lab{Home: s.basePath() + "/", Terms: s.basePath() + "/terms"}
+	if s.Preview() {
+		lab.LiveSite = oldSite
+	}
+	return lab
 }
 
 func uploadedAt(report *reports.Report) string {

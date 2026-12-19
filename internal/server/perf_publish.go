@@ -24,11 +24,11 @@ import (
 	"github.com/omacom/omarchy-maclab/internal/api"
 	"github.com/omacom/omarchy-maclab/internal/perf"
 	"github.com/omacom/omarchy-maclab/internal/reports"
-	"github.com/omacom/omarchy-maclab/internal/web"
+	"github.com/omacom/omarchy-maclab/internal/roles"
 )
 
 func init() {
-	addPage("POST /macs/{name}/counted", web.Maintainers, (*Server).pMacCounted)
+	addPage("POST /macs/{name}/counted", roles.Maintainers, (*Server).pMacCounted)
 }
 
 func (s *Server) perfPublishRoutes() []route {

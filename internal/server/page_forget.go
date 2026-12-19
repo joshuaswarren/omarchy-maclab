@@ -7,12 +7,12 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/omacom/omarchy-maclab/internal/web"
+	"github.com/omacom/omarchy-maclab/internal/roles"
 )
 
 func init() {
-	addPage("POST /me/forget", web.SignedIn, (*Server).pAskToBeForgotten)
-	addPage("POST /people/{id}/forget", web.Maintainers, (*Server).pForget)
+	addPage("POST /me/forget", roles.SignedIn, (*Server).pAskToBeForgotten)
+	addPage("POST /people/{id}/forget", roles.Maintainers, (*Server).pForget)
 }
 
 const askToBeForgotten = "Ask to be forgotten: a Maintainer erases what the lab keeps of you within 30 days. It cannot be undone"

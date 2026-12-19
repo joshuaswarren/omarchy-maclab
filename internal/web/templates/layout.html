@@ -31,7 +31,7 @@
 {{end}}</nav>
 {{end}}<span class="grow"></span>
 {{with .ShowFleet}}<span class="fleet">{{.Free}}/{{.Macs}} Macs free · {{.JobsRunning}} {{if eq .JobsRunning 1}}job{{else}}jobs{{end}} running{{if .NeedsHands}} · <a class="bad" href="{{href "/macs"}}#needs-hands">{{.NeedsHands}} {{if eq .NeedsHands 1}}needs{{else}}need{{end}} hands</a>{{end}}</span>
-{{end}}<span class="viewer"><a class="handle" href="{{.OwnPage}}">@{{.Viewer.Handle}}</a> <span class="badge {{.Viewer.Kind.BadgeClass}}">{{.Viewer.Kind.Badge}}</span>
+{{end}}<span class="viewer"><a class="handle" href="{{.OwnPage}}">@{{.Viewer.Handle}}</a> <span class="badge {{.Viewer.BadgeClass}}">{{.Viewer.Badge}}</span>
 <form class="inline" method="post" action="{{href "/sign-out"}}"><input type="hidden" name="csrf_token" value="{{.Viewer.CSRF}}"><button class="link-button" type="submit">Sign out</button></form></span>
 </div>
 {{end}}</header>

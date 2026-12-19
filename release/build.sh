@@ -153,7 +153,7 @@ printf '%s\n' "${tag:-dev}" > "$server/VERSION"
 cat "$repo/release/notes/${version%%-rc.*}.txt" 2>/dev/null > "$server/NOTES" || true
 install -m 0644 "$repo/LICENSE" "$repo/THIRD_PARTY_NOTICES.md" "$server/"
 # The Volunteer's terms, as labd carries and serves them.
-install -D -m 0644 "$repo/internal/web/texts/terms.txt" "$server/texts/terms.txt"
+install -D -m 0644 "$repo/internal/terms/terms.txt" "$server/texts/terms.txt"
 (cd "$repo" && bundled_sources | while read -r f; do
   install -D -m "$([[ -x $f ]] && echo 0755 || echo 0644)" "$f" "$server/$f"
 done)

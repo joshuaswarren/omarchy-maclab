@@ -226,7 +226,7 @@ bundle_check() { # bundle_check DIR: the unpacked bundle under DIR
     cmp -s "$repo/$f" "$s/$f" || fail "the bundle's $f is missing or different"
   done
   for f in terms.txt; do
-    cmp -s "$repo/internal/web/texts/$f" "$s/texts/$f" || fail "the bundle's texts/$f is missing or different"
+    cmp -s "$repo/internal/terms/$f" "$s/texts/$f" || fail "the bundle's texts/$f is missing or different"
     python3 -c 'import sys; sys.exit(open(sys.argv[2], "rb").read() not in open(sys.argv[1], "rb").read())' "$s/bin/labd" "$s/texts/$f" || fail "labd does not carry the shipped texts/$f"
   done
   bundled=0

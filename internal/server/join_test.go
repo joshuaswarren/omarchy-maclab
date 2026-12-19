@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/omacom/omarchy-maclab/internal/api"
-	"github.com/omacom/omarchy-maclab/internal/web"
+	"github.com/omacom/omarchy-maclab/internal/terms"
 )
 
 // joinLab is a labd at https://chonkbase.net/maclab with a lab-agent to hand
@@ -183,7 +183,7 @@ func TestEnrollmentNeedsTheCurrentTerms(t *testing.T) {
 	}
 	// The terms are the text shipped with the Lab release, the one /terms
 	// serves: its sha256 is the version a Mac accepts.
-	if text, sum := j.s.terms(); text != web.Terms().Body || sum != web.Terms().SHA256 || len(sum) != 64 || text != web.TermsLine+"\n" {
+	if text, sum := j.s.terms(); text != terms.Shipped().Body || sum != terms.Shipped().SHA256 || len(sum) != 64 || text != terms.Line+"\n" {
 		t.Errorf("the terms a Mac accepts are not the shipped text: %s", sum)
 	}
 }
@@ -195,8 +195,8 @@ func TestJoinRoutesTakeOnlyAnEnrollmentTokenInTheHeader(t *testing.T) {
 	j := newJoinLab(t)
 	tok := j.invite("joiner").Token
 	code, body := j.do("GET", "/api/join/terms", tok, "")
-	var terms api.JoinTerms
-	if json.Unmarshal([]byte(body), &terms); code != 200 || terms.SHA256 != termsSum() || terms.Text != web.Terms().Body || terms.Date != web.Terms().Date || terms.Date == "" {
+	var handed api.JoinTerms
+	if json.Unmarshal([]byte(body), &handed); code != 200 || handed.SHA256 != termsSum() || handed.Text != terms.Shipped().Body || handed.Date != terms.Shipped().Date || handed.Date == "" {
 		t.Fatalf("terms: %d %s", code, body)
 	}
 	if code, body := j.do("GET", "/api/join/lab-agent", tok, ""); code != 200 || !strings.HasPrefix(body, "\x7fELF") {

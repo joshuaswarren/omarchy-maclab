@@ -23,14 +23,15 @@ import (
 
 	"github.com/omacom/omarchy-maclab/internal/api"
 	"github.com/omacom/omarchy-maclab/internal/reports"
+	"github.com/omacom/omarchy-maclab/internal/roles"
 	"github.com/omacom/omarchy-maclab/internal/web"
 	"github.com/omacom/omarchy-maclab/internal/window"
 )
 
 func init() {
-	addPage("GET /my-macs", web.SignedIn, (*Server).pMyMacs)
-	addPage("GET /my-macs/{name}", web.SignedIn, (*Server).pMyMac)
-	addPage("POST /my-macs/{name}/reports/{id}/delete", web.SignedIn, (*Server).pDeleteMyReport)
+	addPage("GET /my-macs", roles.SignedIn, (*Server).pMyMacs)
+	addPage("GET /my-macs/{name}", roles.SignedIn, (*Server).pMyMac)
+	addPage("POST /my-macs/{name}/reports/{id}/delete", roles.SignedIn, (*Server).pDeleteMyReport)
 }
 
 type myMacsPage struct {
@@ -172,7 +173,7 @@ var onlyAtTheMac = []cardCommand{
 // myMacsPath is where p's cards are: My Macs, or "Mine" on Macs for the M
 // team and up.
 func myMacsPath(p Person) string {
-	if web.MTeamUp.Allows(p.Role()) {
+	if roles.MTeamUp.Allows(p.Role()) {
 		return macsPath(showMine)
 	}
 	return "/my-macs"
@@ -386,7 +387,7 @@ func cardRules(d api.Device) (rules []string, pending string) {
 }
 
 func (s *Server) pMyMacs(w http.ResponseWriter, r *http.Request) {
-	if p := leaser(r); web.MTeamUp.Allows(p.Role()) {
+	if p := leaser(r); roles.MTeamUp.Allows(p.Role()) {
 		http.Redirect(w, r, s.basePath()+myMacsPath(p), http.StatusSeeOther)
 		return
 	}
@@ -404,7 +405,7 @@ func (s *Server) renderMyMacs(w http.ResponseWriter, r *http.Request, refused er
 // by Mac, each shown on its card.
 func (s *Server) renderMyMacsWith(w http.ResponseWriter, r *http.Request, refused error, lines map[string]*macOSLine) {
 	p := leaser(r)
-	if web.MTeamUp.Allows(p.Role()) {
+	if roles.MTeamUp.Allows(p.Role()) {
 		s.renderMacsWith(w, r, showMine, refused, lines)
 		return
 	}
@@ -438,7 +439,7 @@ func (s *Server) pMyMac(w http.ResponseWriter, r *http.Request) {
 		s.notFound(w, r)
 		return
 	}
-	if !web.MTeamUp.Allows(p.Role()) {
+	if !roles.MTeamUp.Allows(p.Role()) {
 		if mine, err := s.myMacsOf(p); err != nil || mine.empty() {
 			s.notFound(w, r)
 			return

@@ -16,7 +16,7 @@ internal
 internal/reports
 internal/web/templates
 internal/web/static
-internal/web/texts/terms.txt
+internal/terms/terms.txt
 builder
 specs
 tools
@@ -44,10 +44,12 @@ scripts/ci-local
 
 // Docker and Kubernetes went with the fork, maclab's single-page interface
 // when every page got the one header, lab shell with the serial console,
-// and the Rails site with its parity gate once the gate was green
-// (docs/acceptance/2026-12-19-parity-gate.md); the rest are the paths the
-// two trees were joined under. The Rails site is named by its Gemfile: the
-// folder itself may still be there, with what the site never tracked.
+// from internal/web the terms' text and the deletion link's pages when they
+// got their own packages, and the Rails site with its parity gate once the
+// gate was green (docs/acceptance/2026-12-19-parity-gate.md); the rest are
+// the paths the two trees were joined under. The Rails site is named by its
+// Gemfile: the folder itself may still be there, with what the site never
+// tracked.
 const gone = `
 Dockerfile
 .dockerignore
@@ -61,6 +63,9 @@ docs/tickets
 internal/web/static/index.html
 internal/web/static/manifest.json
 internal/web/static/vendor
+internal/web/texts
+internal/web/templates/reports/deletion.html
+internal/web/templates/reports/deleted.html
 cmd/lab/shell.go
 scripts/fonts.py
 .held

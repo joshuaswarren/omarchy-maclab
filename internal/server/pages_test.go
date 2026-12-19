@@ -14,16 +14,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/omacom/omarchy-maclab/internal/roles"
+	"github.com/omacom/omarchy-maclab/internal/terms"
 	"github.com/omacom/omarchy-maclab/internal/web"
 )
 
 // Two pages only these tests have: one Maintainers alone may open, and an
 // action on it that takes something away.
 func init() {
-	addPage("GET /test-only/maintainers", web.Maintainers, func(s *Server, w http.ResponseWriter, r *http.Request) {
+	addPage("GET /test-only/maintainers", roles.Maintainers, func(s *Server, w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, "not_found", web.Page{Title: "For Maintainers", Nav: "people"})
 	})
-	addPage("POST /test-only/maintainers/take", web.Maintainers, func(s *Server, w http.ResponseWriter, r *http.Request) {
+	addPage("POST /test-only/maintainers/take", roles.Maintainers, func(s *Server, w http.ResponseWriter, r *http.Request) {
 		if !s.sure(w, r, "Remove: 1 Lease ends now", "/test-only/maintainers") {
 			return
 		}
@@ -190,11 +192,11 @@ func TestTermsServeTheShippedTextAndPrivacyIsGone(t *testing.T) {
 	l := pagesLab(t, nil)
 	for target, c := range map[string]struct {
 		file, title string
-		text        web.Text
+		text        terms.Text
 	}{
-		"/terms": {"terms.txt", "Terms", web.Terms()},
+		"/terms": {"terms.txt", "Terms", terms.Shipped()},
 	} {
-		shipped, err := os.ReadFile("../web/texts/" + c.file)
+		shipped, err := os.ReadFile("../terms/" + c.file)
 		if err != nil {
 			t.Fatal(err)
 		}

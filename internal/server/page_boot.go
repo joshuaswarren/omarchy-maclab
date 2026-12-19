@@ -15,12 +15,13 @@ import (
 	"strings"
 
 	"github.com/omacom/omarchy-maclab/internal/api"
+	"github.com/omacom/omarchy-maclab/internal/roles"
 	"github.com/omacom/omarchy-maclab/internal/web"
 )
 
 func init() {
-	addPage("GET /boot", web.MTeamUp, (*Server).pBoot)
-	addPage("POST /boot", web.MTeamUp, (*Server).pBootIt)
+	addPage("GET /boot", roles.MTeamUp, (*Server).pBoot)
+	addPage("POST /boot", roles.MTeamUp, (*Server).pBootIt)
 }
 
 // The three places a kernel comes from.

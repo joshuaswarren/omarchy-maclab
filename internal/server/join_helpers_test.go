@@ -9,12 +9,12 @@ import (
 
 	"github.com/omacom/omarchy-maclab/internal/api"
 	"github.com/omacom/omarchy-maclab/internal/sshsig"
-	"github.com/omacom/omarchy-maclab/internal/web"
+	"github.com/omacom/omarchy-maclab/internal/terms"
 )
 
 // termsSum is the sha256 of the lab's terms, which a test's Mac accepts
 // when it enrolls.
-func termsSum() string { return web.Terms().SHA256 }
+func termsSum() string { return terms.Shipped().SHA256 }
 
 // testActivationKey is the activation key of the tests' raw enrollments: one
 // Mac enrolling again with it is the same activation.

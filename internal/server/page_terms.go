@@ -8,11 +8,12 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/omacom/omarchy-maclab/internal/roles"
 	"github.com/omacom/omarchy-maclab/internal/web"
 )
 
 func init() {
-	addPage("POST /my-macs/accept-terms", web.SignedIn, (*Server).pAcceptTerms)
+	addPage("POST /my-macs/accept-terms", roles.SignedIn, (*Server).pAcceptTerms)
 }
 
 func (s *Server) pAcceptTerms(w http.ResponseWriter, r *http.Request) {

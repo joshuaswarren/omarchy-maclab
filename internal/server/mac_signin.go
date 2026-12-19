@@ -20,12 +20,13 @@ import (
 	"strconv"
 
 	"github.com/omacom/omarchy-maclab/internal/reports"
+	"github.com/omacom/omarchy-maclab/internal/roles"
 	"github.com/omacom/omarchy-maclab/internal/web"
 )
 
 func init() {
-	addPage("POST /me/macs/{signin}/sign-out", web.SignedIn, (*Server).pSignOwnMacOut)
-	addPage("POST /people/{id}/macs/{signin}/sign-out", web.Maintainers, (*Server).pSignMacOut)
+	addPage("POST /me/macs/{signin}/sign-out", roles.SignedIn, (*Server).pSignOwnMacOut)
+	addPage("POST /people/{id}/macs/{signin}/sign-out", roles.Maintainers, (*Server).pSignMacOut)
 }
 
 // macSignInGitHub is the lab's OAuth app, as Mac sign-in asks it.

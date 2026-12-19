@@ -20,13 +20,14 @@ import (
 	"github.com/omacom/omarchy-maclab/internal/agent/tests/bench/sets"
 	"github.com/omacom/omarchy-maclab/internal/detect"
 	"github.com/omacom/omarchy-maclab/internal/reports"
+	"github.com/omacom/omarchy-maclab/internal/roles"
 	"github.com/omacom/omarchy-maclab/internal/web"
 )
 
 func init() {
-	addPage("GET /performance", web.Anyone, (*Server).pPerformance)
-	addPage("GET /performance/{board}/{cores}", web.Anyone, (*Server).pPerformanceConfiguration)
-	addPage("GET /benchmarks", web.Anyone, (*Server).pBenchmarksMoved)
+	addPage("GET /performance", roles.Anyone, (*Server).pPerformance)
+	addPage("GET /performance/{board}/{cores}", roles.Anyone, (*Server).pPerformanceConfiguration)
+	addPage("GET /benchmarks", roles.Anyone, (*Server).pBenchmarksMoved)
 }
 
 // pBenchmarksMoved sends the old Benchmarks page's visitors to Performance.

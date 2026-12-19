@@ -19,14 +19,15 @@ import (
 
 	"github.com/omacom/omarchy-maclab/internal/api"
 	"github.com/omacom/omarchy-maclab/internal/reports"
+	"github.com/omacom/omarchy-maclab/internal/roles"
 	"github.com/omacom/omarchy-maclab/internal/web"
 )
 
 func init() {
-	addPage("GET /macs", web.MTeamUp, (*Server).pMacs)
-	addPage("POST /macs/{name}/lease", web.MTeamUp, (*Server).pMacsLease)
-	addPage("POST /macs/{name}/renew", web.MTeamUp, (*Server).pMacsRenew)
-	addPage("POST /macs/{name}/release", web.MTeamUp, (*Server).pMacsRelease)
+	addPage("GET /macs", roles.MTeamUp, (*Server).pMacs)
+	addPage("POST /macs/{name}/lease", roles.MTeamUp, (*Server).pMacsLease)
+	addPage("POST /macs/{name}/renew", roles.MTeamUp, (*Server).pMacsRenew)
+	addPage("POST /macs/{name}/release", roles.MTeamUp, (*Server).pMacsRelease)
 }
 
 // macsShow are the filters of Macs.
@@ -229,8 +230,8 @@ func (s *Server) macRow(v *dev, d DeviceView, p Person, mine bool) macRow {
 		}
 		if holder, err := s.person(l.AccountID); err == nil {
 			// Who is an Admin is on no screen: here an Admin is a Maintainer.
-			kind := min(holder.Role(), web.Maintainer)
-			row.Holder, row.HolderKind, row.HolderClass = holder.Handle, kind.Badge(), kind.BadgeClass()
+			kind := min(holder.Role(), roles.Maintainer)
+			row.Holder, row.HolderKind, row.HolderClass = holder.Handle, web.Badge(kind), web.BadgeClass(kind)
 		}
 	}
 	if mine {

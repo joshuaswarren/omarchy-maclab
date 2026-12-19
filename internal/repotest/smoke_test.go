@@ -29,10 +29,11 @@ if [[ $url == */install ]]; then
   cat "$FAKE/install"
 elif (( post )); then
   [[ $FAKE_MODE != nothing-works ]] || exit 22
+  [[ $FAKE_MODE != older-labd || $url != */deletion ]] || exit 22
   say "<h1>Report deleted</h1>"
 elif (( code )); then
   printf 404
-elif [[ $url != *token=* && $FAKE_MODE != ok ]]; then
+elif [[ $url != *token=* && $FAKE_MODE != ok && $FAKE_MODE != older-labd ]]; then
   exit 22
 else
   say page
@@ -104,8 +105,9 @@ func confirmations(curls []string) (sent []string) {
 }
 
 // The smoke test sends the confirmation as a browser sends the page's form:
-// the page sends no referrer, so the Origin is null and Sec-Fetch-Site says
-// the form is the lab's own.
+// to the deletion address, the link's secret in the body and not in the
+// address. The page sends no referrer, so the Origin is null and
+// Sec-Fetch-Site says the form is the lab's own.
 func TestTheSmokeTestConfirmsADeletionAsABrowserDoes(t *testing.T) {
 	status, said, curls := smoke(t, "ok")
 	if status != 0 || !strings.Contains(said, "smoke ok") {
@@ -115,10 +117,13 @@ func TestTheSmokeTestConfirmsADeletionAsABrowserDoes(t *testing.T) {
 	if len(sent) != 1 {
 		t.Fatalf("confirmations sent: %q", sent)
 	}
-	for _, want := range []string{"https://lab.test/reports/abc ", "-H Origin: null", "-H Sec-Fetch-Site: same-origin", "_method=delete", "token=s3cret"} {
+	for _, want := range []string{"-X POST https://lab.test/reports/abc/deletion ", "-H Origin: null", "-H Sec-Fetch-Site: same-origin", "--data-urlencode token=s3cret "} {
 		if !strings.Contains(sent[0]+" ", want) {
 			t.Errorf("the confirmation lacks %q: %s", want, sent[0])
 		}
+	}
+	if strings.Contains(sent[0], "?") || strings.Count(sent[0], "s3cret") != 1 || strings.Contains(sent[0], "_method") {
+		t.Errorf("the confirmation carries the secret in its address, or a field the page's form has not: %s", sent[0])
 	}
 }
 
@@ -131,7 +136,7 @@ func TestAFailedSmokeTestDeletesItsReport(t *testing.T) {
 	if status == 0 || !strings.Contains(said, "FAIL: report page not reachable") {
 		t.Fatalf("the smoke test against a lab whose report page is down: exit %d\n%s", status, said)
 	}
-	if sent := confirmations(curls); len(sent) != 1 || !strings.Contains(sent[0], "token=s3cret") || !strings.Contains(sent[0], "_method=delete") {
+	if sent := confirmations(curls); len(sent) != 1 || !strings.Contains(sent[0], "--data-urlencode token=s3cret") || !strings.Contains(sent[0], "-X POST https://lab.test/reports/abc/deletion ") {
 		t.Fatalf("the failed run sent these confirmations: %q\n%s", sent, said)
 	}
 	if strings.Contains(said, link) {
@@ -139,11 +144,35 @@ func TestAFailedSmokeTestDeletesItsReport(t *testing.T) {
 	}
 
 	status, said, curls = smoke(t, "nothing-works")
-	if status == 0 || len(confirmations(curls)) != 1 {
+	if status == 0 || len(confirmations(curls)) != 2 {
 		t.Fatalf("the smoke test against a lab that fails and deletes nothing: exit %d, confirmations %q\n%s", status, confirmations(curls), said)
 	}
 	if !strings.Contains(said, link) {
 		t.Errorf("the report is left on the lab and its deletion link is not said:\n%s", said)
+	}
+}
+
+// A lab whose labd is a release older takes the form only where its page
+// sends it, at the report's own address, and answers 405 at the deletion
+// address. The smoke test fails against it, as it must, and still leaves no
+// report there: on its way out it sends the form that way too.
+func TestAFailedSmokeTestDeletesItsReportOnAnOlderLabToo(t *testing.T) {
+	status, said, curls := smoke(t, "older-labd")
+	if status == 0 || strings.Contains(said, "smoke ok") {
+		t.Fatalf("the smoke test passed against a lab that refuses the form at the deletion address: exit %d\n%s", status, said)
+	}
+	sent := confirmations(curls)
+	if len(sent) < 2 || !strings.Contains(sent[0], "-X POST https://lab.test/reports/abc/deletion ") || !strings.Contains(sent[0], "/deleted.html ") {
+		t.Fatalf("the run did not first send the form as the page does, and then again on its way out: %q\n%s", sent, said)
+	}
+	last := sent[len(sent)-1] + " "
+	for _, want := range []string{"-X POST https://lab.test/reports/abc ", "-H Origin: null", "-H Sec-Fetch-Site: same-origin", "--data-urlencode _method=delete ", "--data-urlencode token=s3cret "} {
+		if !strings.Contains(last, want) {
+			t.Errorf("the last confirmation lacks %q: %q", want, sent)
+		}
+	}
+	if strings.Contains(said, "still on") || strings.Contains(said, "s3cret") {
+		t.Errorf("the report is left on the lab, or the run says its deletion link:\n%s", said)
 	}
 }
 

@@ -10,13 +10,14 @@ import (
 	"time"
 
 	"github.com/omacom/omarchy-maclab/internal/api"
+	"github.com/omacom/omarchy-maclab/internal/roles"
 	"github.com/omacom/omarchy-maclab/internal/web"
 )
 
 func init() {
-	addPage("GET /builds", web.Maintainers, (*Server).pBuilds)
-	addPage("GET /builds/{id}", web.Maintainers, (*Server).pBuild)
-	addPage("POST /builds/{id}/cancel", web.Maintainers, (*Server).pBuildCancel)
+	addPage("GET /builds", roles.Maintainers, (*Server).pBuilds)
+	addPage("GET /builds/{id}", roles.Maintainers, (*Server).pBuild)
+	addPage("POST /builds/{id}/cancel", roles.Maintainers, (*Server).pBuildCancel)
 }
 
 const (

@@ -15,16 +15,16 @@ import (
 	"net/http"
 
 	"github.com/omacom/omarchy-maclab/internal/api"
-	"github.com/omacom/omarchy-maclab/internal/web"
+	"github.com/omacom/omarchy-maclab/internal/terms"
 )
 
 // termsText is the Volunteer's terms as shipped with this Lab release, the
 // same text /terms serves and "Lend a Mac" shows; a test may ship others.
-func (s *Server) termsText() web.Text {
+func (s *Server) termsText() terms.Text {
 	if t := s.shippedTerms.Load(); t != nil {
 		return *t
 	}
-	return web.Terms()
+	return terms.Shipped()
 }
 
 // terms is the text a Mac's owner accepts before the Mac joins, and its

@@ -5,12 +5,13 @@ import (
 	"strings"
 
 	"github.com/omacom/omarchy-maclab/internal/reports"
+	"github.com/omacom/omarchy-maclab/internal/roles"
 	"github.com/omacom/omarchy-maclab/internal/web"
 )
 
 func init() {
-	addPage("GET /gaps", web.Anyone, (*Server).pGaps)
-	addPage("GET /aurora", web.Anyone, (*Server).pAurora)
+	addPage("GET /gaps", roles.Anyone, (*Server).pGaps)
+	addPage("GET /aurora", roles.Anyone, (*Server).pAurora)
 }
 
 type runLink struct{ Name, Href, Title string }

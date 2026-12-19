@@ -19,11 +19,11 @@ import (
 
 	"github.com/omacom/omarchy-maclab/internal/api"
 	"github.com/omacom/omarchy-maclab/internal/reports"
-	"github.com/omacom/omarchy-maclab/internal/web"
+	"github.com/omacom/omarchy-maclab/internal/roles"
 )
 
 func init() {
-	addPage("POST /macs/{name}/handle", web.Maintainers, (*Server).pMacHandle)
+	addPage("POST /macs/{name}/handle", roles.Maintainers, (*Server).pMacHandle)
 }
 
 // defaultHandle is the handle a Mac starts with: its Volunteer's, or for a

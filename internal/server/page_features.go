@@ -6,12 +6,13 @@ import (
 	"strings"
 
 	"github.com/omacom/omarchy-maclab/internal/reports"
+	"github.com/omacom/omarchy-maclab/internal/roles"
 	"github.com/omacom/omarchy-maclab/internal/web"
 )
 
 func init() {
-	addPage("GET /features", web.Anyone, (*Server).pFeatures)
-	addPage("GET /features/{id}", web.Anyone, (*Server).pFeature)
+	addPage("GET /features", roles.Anyone, (*Server).pFeatures)
+	addPage("GET /features/{id}", roles.Anyone, (*Server).pFeature)
 }
 
 // featureResult is one compact result box: a feature on one Mac and build.

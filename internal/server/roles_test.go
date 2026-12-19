@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/omacom/omarchy-maclab/internal/api"
-	"github.com/omacom/omarchy-maclab/internal/web"
+	"github.com/omacom/omarchy-maclab/internal/roles"
 )
 
 const (
@@ -152,7 +152,7 @@ func TestMarkingAHandleLooksItUpOnGitHubAndPinsTheAccount(t *testing.T) {
 	ravi := l.signedIn(maintainerID)
 
 	ravi.did("/people/mark", "handle", " @Edith ", "as", "m-team")
-	if p := l.who(edithID); !p.MTeam || p.Handle != "edith" || p.Role() != web.MTeam {
+	if p := l.who(edithID); !p.MTeam || p.Handle != "edith" || p.Role() != roles.MTeam {
 		t.Fatalf("marked by handle, account %d is %+v", edithID, p)
 	}
 	if got := l.gh.LookedUp(); len(got) != 1 || got[0] != "Edith" {
@@ -164,7 +164,7 @@ func TestMarkingAHandleLooksItUpOnGitHubAndPinsTheAccount(t *testing.T) {
 	}
 
 	ravi.did("/people/mark", "handle", "grace", "as", "invite")
-	if p := l.who(graceID); !p.Lend || p.MTeam || p.Role() != web.NoRole || !p.MayLend() {
+	if p := l.who(graceID); !p.Lend || p.MTeam || p.Role() != roles.NoRole || !p.MayLend() {
 		t.Fatalf("invited by handle, account %d is %+v", graceID, p)
 	}
 	if row := part(t, ravi.do("GET", "/people", "").Body.String(), `id="person-8"`, `</tr>`); !strings.Contains(row, "not signed in yet") {
@@ -244,7 +244,7 @@ func TestOnlyAnAdminMakesOrRemovesAMaintainer(t *testing.T) {
 	}
 
 	owner.did(personPath(edithID, "maintainer"))
-	if p := l.who(edithID); !p.Maintainer || !p.MTeam || !p.OnMTeam() || p.Role() != web.Maintainer {
+	if p := l.who(edithID); !p.Maintainer || !p.MTeam || !p.OnMTeam() || p.Role() != roles.Maintainer {
 		t.Fatalf("made a Maintainer, account %d is %+v", edithID, p)
 	}
 	owner.refused("already a Maintainer", personPath(edithID, "maintainer"))
@@ -256,7 +256,7 @@ func TestOnlyAnAdminMakesOrRemovesAMaintainer(t *testing.T) {
 		t.Fatalf("the first click on Remove Maintainer: %d", w.Code)
 	}
 	owner.did(personPath(edithID, "maintainer/remove"), "sure", "yes")
-	if p := l.who(edithID); p.Maintainer || !p.MTeam || p.Role() != web.MTeam {
+	if p := l.who(edithID); p.Maintainer || !p.MTeam || p.Role() != roles.MTeam {
 		t.Errorf("no longer a Maintainer, account %d is %+v", edithID, p)
 	}
 	owner.refused("is no Maintainer", personPath(edithID, "maintainer/remove"), "sure", "yes")
@@ -346,7 +346,7 @@ func TestBlockedEndsSignInSessionsAndRoles(t *testing.T) {
 
 	// Unblock is one click by any Maintainer and gives back sign-in alone.
 	ravi.did(personPath(edithID, "unblock"))
-	if p := l.who(edithID); p.Blocked || p.MTeam || p.Maintainer || p.Lend || p.Role() != web.NoRole {
+	if p := l.who(edithID); p.Blocked || p.MTeam || p.Maintainer || p.Lend || p.Role() != roles.NoRole {
 		t.Errorf("unblocked, account %d is %+v", edithID, p)
 	}
 	back := l.signedIn(edithID)
@@ -446,7 +446,7 @@ func TestLeavingTheMTeam(t *testing.T) {
 	}
 	ravi.did(personPath(edithID, "m-team/remove"), "sure", "yes")
 	p := l.who(edithID)
-	if p.MTeam || !p.Lend || !p.MayLend() || p.Role() != web.External {
+	if p.MTeam || !p.Lend || !p.MayLend() || p.Role() != roles.External {
 		t.Errorf("off the M team with Macs enrolled, account %d is %+v", edithID, p)
 	}
 	if me := edith.whoami(); me.Kind != "External volunteer" {
@@ -466,7 +466,7 @@ func TestLeavingTheMTeam(t *testing.T) {
 
 	// Lending no Mac, and never invited: no role, and no leave to lend.
 	ravi.did(personPath(graceID, "m-team/remove"), "sure", "yes")
-	if p := l.who(graceID); p.MTeam || p.Lend || p.MayLend() || p.Role() != web.NoRole {
+	if p := l.who(graceID); p.MTeam || p.Lend || p.MayLend() || p.Role() != roles.NoRole {
 		t.Errorf("off the M team with no Mac, account %d is %+v", graceID, p)
 	}
 	if me := grace.whoami(); me.Kind != "Signed in, no role" {

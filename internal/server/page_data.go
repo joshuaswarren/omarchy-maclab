@@ -4,11 +4,12 @@ import (
 	"net/http"
 
 	"github.com/omacom/omarchy-maclab/internal/reports"
+	"github.com/omacom/omarchy-maclab/internal/roles"
 	"github.com/omacom/omarchy-maclab/internal/web"
 )
 
 func init() {
-	addPage("GET /data", web.Anyone, (*Server).pData)
+	addPage("GET /data", roles.Anyone, (*Server).pData)
 }
 
 type dataPage struct {

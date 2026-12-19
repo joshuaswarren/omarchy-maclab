@@ -11,14 +11,15 @@ import (
 	"strings"
 
 	"github.com/omacom/omarchy-maclab/internal/api"
+	"github.com/omacom/omarchy-maclab/internal/roles"
 	"github.com/omacom/omarchy-maclab/internal/web"
 )
 
 func init() {
-	addPage("GET /compares", web.Maintainers, (*Server).pCompares)
-	addPage("GET /compares/{id}", web.Anyone, (*Server).pCompare)
-	addPage("POST /compares/{id}/publish", web.Maintainers, (*Server).pComparePublish)
-	addPage("POST /compares/{id}/done", web.SignedIn, (*Server).pCompareDone)
+	addPage("GET /compares", roles.Maintainers, (*Server).pCompares)
+	addPage("GET /compares/{id}", roles.Anyone, (*Server).pCompare)
+	addPage("POST /compares/{id}/publish", roles.Maintainers, (*Server).pComparePublish)
+	addPage("POST /compares/{id}/done", roles.SignedIn, (*Server).pCompareDone)
 }
 
 type compareView struct {

@@ -7,12 +7,13 @@ import (
 	"strings"
 
 	"github.com/omacom/omarchy-maclab/internal/reports"
+	"github.com/omacom/omarchy-maclab/internal/roles"
 	"github.com/omacom/omarchy-maclab/internal/web"
 )
 
 func init() {
-	addPage("GET /candidates", web.Anyone, (*Server).pCandidates)
-	addPage("GET /candidates/{set}", web.Anyone, (*Server).pCandidate)
+	addPage("GET /candidates", roles.Anyone, (*Server).pCandidates)
+	addPage("GET /candidates/{set}", roles.Anyone, (*Server).pCandidate)
 }
 
 type candidateRow struct {

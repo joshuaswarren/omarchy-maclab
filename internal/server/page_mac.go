@@ -23,13 +23,14 @@ import (
 	"time"
 
 	"github.com/omacom/omarchy-maclab/internal/api"
+	"github.com/omacom/omarchy-maclab/internal/roles"
 	"github.com/omacom/omarchy-maclab/internal/web"
 )
 
 func init() {
-	addPage("GET /macs/{name}", web.SignedIn, (*Server).pMac)
-	addPage("POST /macs/{name}/hard-reset", web.MTeamUp, (*Server).pMacHardReset)
-	addPage("POST /macs/{name}/window", web.Admins, (*Server).pMacWindow)
+	addPage("GET /macs/{name}", roles.SignedIn, (*Server).pMac)
+	addPage("POST /macs/{name}/hard-reset", roles.MTeamUp, (*Server).pMacHardReset)
+	addPage("POST /macs/{name}/window", roles.Admins, (*Server).pMacWindow)
 }
 
 const (
