@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Callable
 
-from . import benchmarks, camera, checks, compute, engines, ports, power, sensors, sleep, storage, thermal, touchid, video
+from . import benchmarks, camera, checks, compute, engines, mlx_decode, ports, power, sensors, sleep, storage, thermal, touchid, video
 from .host import TimedOut
 from .session import Context, Section
 
@@ -91,6 +91,6 @@ APPLE: tuple[Section, ...] = (
     _section("thermal", "Thermal", "Temperatures, thermal zones and fans, read only.", thermal.CHECK_IDS, thermal.run),
     _section("sensors", "Sensors", "The accelerometer, gyroscope, lid angle and light sensors, read at rest; you don't have to move the Mac.", sensors.CHECK_IDS, sensors.run),
     _section("storage", "Storage", "The SSD's health (never its serial) and a short benchmark on a temporary file, removed afterwards; about 20 s.", storage.CHECK_IDS, storage.run),
-    _section("benchmarks", "Benchmarks", "About a minute of short benchmarks for comparing Macs: OpenGL (glmark2, off-screen), Vulkan (vkmark, headless) and H.264 and HEVC hardware decode (ffmpeg). Leave the Mac alone while they run.",
-             (*benchmarks.CHECK_IDS, *engines.CHECK_IDS), _benchmarks_and_engines),
+    _section("benchmarks", "Benchmarks", "About a minute of short benchmarks for comparing Macs: OpenGL (glmark2, off-screen), Vulkan (vkmark, headless), H.264 and HEVC hardware decode (ffmpeg), the Neural Engine and hardware H.264 encode when their tools are installed, and MLX pinned decode when omarchy-mlx-maclab-smoke is installed. Leave the Mac alone while they run.",
+             (*benchmarks.CHECK_IDS, *engines.CHECK_IDS, *mlx_decode.CHECK_IDS), _benchmarks_and_engines),
 )
