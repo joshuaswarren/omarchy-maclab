@@ -50,11 +50,10 @@ type wmCell struct {
 // wmAct is one act and how it is asked: by a person through a route, and by
 // the lab itself where the lab has an actor of its own for it.
 type wmAct struct {
-	name  string
-	route string
-	ask   func(c *wmCell) string
-	lab   func(c *wmCell) string
-	mac   func(d *api.Device) // what the act needs of the Mac, if anything
+	name string
+	ask  func(c *wmCell) string
+	lab  func(c *wmCell) string
+	mac  func(d *api.Device) // what the act needs of the Mac, if anything
 }
 
 var (
@@ -137,7 +136,7 @@ func (c *wmCell) form(path string, fields ...string) string {
 }
 
 func wmAPI(name, method, path string, body func(c *wmCell) any) wmAct {
-	return wmAct{name: name, route: method + " " + strings.ReplaceAll(path, "{mac}", "{name}"), ask: func(c *wmCell) string {
+	return wmAct{name: name, ask: func(c *wmCell) string {
 		var b any
 		if body != nil {
 			b = body(c)
@@ -175,7 +174,7 @@ func wmJob(c *wmCell) any {
 
 // wmOnJob is an act on a job of the caller's own, or of another person's.
 func wmOnJob(name, method, path string, own, done bool, body any) wmAct {
-	return wmAct{name: name, route: method + " " + path, ask: func(c *wmCell) string {
+	return wmAct{name: name, ask: func(c *wmCell) string {
 		of := c.other
 		if own {
 			of = c.who
@@ -185,7 +184,7 @@ func wmOnJob(name, method, path string, own, done bool, body any) wmAct {
 }
 
 func wmPage(name, path string, fields func(c *wmCell) []string) wmAct {
-	return wmAct{name: name, route: "POST " + strings.ReplaceAll(path, "{mac}", "{name}"), ask: func(c *wmCell) string {
+	return wmAct{name: name, ask: func(c *wmCell) string {
 		var f []string
 		if fields != nil {
 			f = fields(c)
@@ -197,7 +196,7 @@ func wmPage(name, path string, fields func(c *wmCell) []string) wmAct {
 var wmActs = []wmAct{
 	// What needs the caller's own Lease.
 	wmAPI("lab exec", "POST", "/api/devices/{mac}/exec", func(*wmCell) any { return api.ExecArgs{Command: "true"} }),
-	{name: "a job", route: "POST /api/jobs", ask: func(c *wmCell) string { return c.api("POST", "/api/jobs", wmJob(c)) },
+	{name: "a job", ask: func(c *wmCell) string { return c.api("POST", "/api/jobs", wmJob(c)) },
 		lab: func(c *wmCell) string {
 			_, code, err := c.l.s.Submit(api.JobSpec{Device: c.mac, Tests: []api.TestSpec{{Name: "t", Builtin: "x"}}})
 			return c.did(code, err)
@@ -205,7 +204,7 @@ var wmActs = []wmAct{
 	wmAPI("a job with a script of the caller's", "POST", "/api/jobs", func(c *wmCell) any {
 		return api.JobSpec{Device: c.mac, Tests: []api.TestSpec{{Name: "t", Script: c.l.artifact("a script")}}}
 	}),
-	{name: "a Mesa job", route: "POST /api/mesa/jobs", mac: func(d *api.Device) {
+	{name: "a Mesa job", mac: func(d *api.Device) {
 		d.Facts.MesaStaged, d.Facts.GUIUser, d.Facts.AgentVersion = true, "tester", "99.0.0"
 	}, ask: func(c *wmCell) string {
 		for _, helper := range []string{mesa.GLProbeSHA, mesa.VKProbeSHA} {
@@ -214,14 +213,14 @@ var wmActs = []wmAct{
 		return c.api("POST", "/api/mesa/jobs", api.JobSpec{Device: c.mac, Mesa: &api.MesaSpec{Mode: api.MesaStaged, Packages: []api.MesaPackage{
 			{Name: "mesa-aurora", SHA256: c.l.artifact("mesa")}, {Name: "vulkan-aurora", SHA256: c.l.artifact("vulkan")}}}})
 	}},
-	{name: "an Installed run", route: "POST /api/jobs", ask: func(c *wmCell) string {
+	{name: "an Installed run", ask: func(c *wmCell) string {
 		return c.api("POST", "/api/jobs", api.JobSpec{Device: c.mac, Holder: c.who.handle, InstalledManifest: sha256Hex("a manifest")})
 	}, lab: func(c *wmCell) string {
 		_, code, err := c.l.s.Submit(api.JobSpec{Device: c.mac, Holder: c.other.handle, InstalledManifest: sha256Hex("a manifest")})
 		return c.did(code, err)
 	}},
 	wmAPI("a Crash test", "POST", "/api/jobs", func(c *wmCell) any { return api.JobSpec{Device: c.mac, Crash: "panic"} }),
-	{name: "a baseline", route: "POST /api/jobs", ask: func(c *wmCell) string { return c.api("POST", "/api/jobs", api.JobSpec{Device: c.mac, Baseline: true}) }},
+	{name: "a baseline", ask: func(c *wmCell) string { return c.api("POST", "/api/jobs", api.JobSpec{Device: c.mac, Baseline: true}) }},
 	wmAPI("a job that sets the Mac's recovery policy", "POST", "/api/jobs", func(c *wmCell) any {
 		return api.JobSpec{Device: c.mac, RecoveryMode: api.RecoveryNetworkOnly}
 	}),
@@ -230,9 +229,9 @@ var wmActs = []wmAct{
 	wmOnJob("a retry of their own job", "POST", "/api/jobs/{id}/retry", true, true, nil),
 	wmOnJob("a retry of another person's job", "POST", "/api/jobs/{id}/retry", false, true, nil),
 	wmPage("the boot flow", "/boot", func(c *wmCell) []string { return []string{"mac", c.mac, "kernel", kernelCurrent} }),
-	{name: "the boot flow's form", route: "GET /boot", ask: func(c *wmCell) string { return c.offers("/boot?mac={mac}", nil) }},
+	{name: "the boot flow's form", ask: func(c *wmCell) string { return c.offers("/boot?mac={mac}", nil) }},
 	wmPage("the boot flow's Crash test", "/boot", func(c *wmCell) []string { return []string{"mac", c.mac, "crash", "1"} }),
-	{name: "a Hard reset", route: "POST /api/devices/{name}/reset", ask: func(c *wmCell) string { return c.api("POST", "/api/devices/{mac}/reset", nil) },
+	{name: "a Hard reset", ask: func(c *wmCell) string { return c.api("POST", "/api/devices/{mac}/reset", nil) },
 		// The reset of an idle Mac: one that went offline with nothing on it.
 		lab: func(c *wmCell) string {
 			c.v.mu.Lock()
@@ -249,16 +248,24 @@ var wmActs = []wmAct{
 		return map[string]string{"job": c.job(c.who, true), "device": c.mac}
 	}),
 	wmPage("Promotion on the Releases page", "/releases/9.9/macs/{mac}/promote", nil),
+	{name: "Promotion on the Releases page, from a passed run", ask: func(c *wmCell) string {
+		c.released()
+		return c.form("/releases/" + c.release() + "/macs/{mac}/promote")
+	}},
 	wmAPI("lab sign-in", "POST", "/api/devices/{mac}/sign-in", func(*wmCell) any { return api.MacSignInRequest{} }),
 	wmAPI("a screenshot", "POST", "/api/devices/{mac}/screenshot", nil),
 	wmAPI("the journal", "GET", "/api/devices/{mac}/logs", nil),
 	wmAPI("freeze-entry", "POST", "/api/installed/9.9/entry/{mac}", nil),
+	{name: "a Release's manifest, frozen", ask: func(c *wmCell) string {
+		manifest, payload := c.manifest()
+		return c.api("POST", "/api/installed/"+c.release()+"/manifest", map[string]string{"manifest": c.l.holds(manifest), "payload": c.l.holds(payload)})
+	}},
 	wmAPI("recovery mode", "POST", "/api/devices/{mac}/recovery-mode", func(c *wmCell) any {
 		return api.RecoveryModeRequest{Mode: api.RecoveryNetworkOnly, Holder: c.who.handle, Transaction: "0123456789abcdef0123456789abcdef"}
 	}),
 	wmAPI("a Compare", "POST", "/api/compares", func(c *wmCell) any { return api.CompareRequest{Mac: c.mac, Before: "9.8", After: "9.9"} }),
 	wmAPI("a Performance rerun", "POST", "/api/perf/rerun", func(c *wmCell) any { return api.PerfRerunRequest{Mac: c.mac, Release: "9.9"} }),
-	{name: "an agent update", route: "POST /api/devices/{name}/agent-update", ask: func(c *wmCell) string { return c.api("POST", "/api/devices/{mac}/agent-update", nil) },
+	{name: "an agent update", ask: func(c *wmCell) string { return c.api("POST", "/api/devices/{mac}/agent-update", nil) },
 		// The Agent rollout.
 		lab: func(c *wmCell) string { return c.plain(orStr(c.l.s.rolloutNotNow(c.v), "goes out")) }},
 	{name: "a scheduled Performance run", lab: func(c *wmCell) string {
@@ -277,7 +284,7 @@ var wmActs = []wmAct{
 	wmAPI("the end of a Lease", "DELETE", "/api/devices/{mac}/lease", nil),
 	wmAPI("the end of a Lease, forced", "DELETE", "/api/devices/{mac}/lease?force=1", nil),
 	wmPage("the end of a Lease on the Macs page", "/macs/{mac}/release", nil),
-	{name: "the end of another person's Lease on the People page", route: "POST /people/{id}/leases/{mac}/end", ask: func(c *wmCell) string {
+	{name: "the end of another person's Lease on the People page", ask: func(c *wmCell) string {
 		return c.form(fmt.Sprintf("/people/%d/leases/{mac}/end", c.other.id), "why", "the Mac is needed")
 	}},
 	wmOnJob("the cancel of their own job", "POST", "/api/jobs/{id}/cancel", true, false, nil),
@@ -288,6 +295,9 @@ var wmActs = []wmAct{
 	wmOnJob("the report of a Compare, published", "POST", "/api/compares/{id}/publish", false, true, nil),
 	wmOnJob("a job left out of the gate", "POST", "/api/jobs/{id}/exclude", false, true, api.ExcludeRequest{Reason: "a loose cable"}),
 	wmAPI("an upload for a job on the Mac", "POST", "/api/artifacts?device={mac}", func(*wmCell) any { return "a script" }),
+	wmAPI("an upload in parts for a job on the Mac", "POST", "/api/artifacts/uploads?device={mac}", func(*wmCell) any { return map[string]string{} }),
+	wmAPI("a part of an upload for a job on the Mac", "PUT", "/api/artifacts/uploads/"+wmNoUpload+"/parts/0?device={mac}", func(*wmCell) any { return "a part" }),
+	wmAPI("the close of an upload for a job on the Mac", "POST", "/api/artifacts/uploads/"+wmNoUpload+"/close?device={mac}", nil),
 	wmAPI("a grant of an artifact to the Mac", "POST", "/api/devices/{mac}/artifact-grants", func(*wmCell) any { return map[string]string{} }),
 	wmAPI("the end of the Mac's enrollment", "POST", "/api/devices/{mac}/end-enrollment", nil),
 	wmAPI("lab forget", "DELETE", "/api/devices/{mac}", nil),
@@ -301,22 +311,28 @@ var wmActs = []wmAct{
 	wmAPI("whether the Mac's results count", "POST", "/api/devices/{mac}/counted", func(*wmCell) any { yes := true; return api.CountedRequest{Counted: &yes} }),
 
 	// What the lab's pages offer and take.
-	{name: "the Macs page", route: "GET /macs", ask: func(c *wmCell) string {
+	{name: "the Macs page", ask: func(c *wmCell) string {
 		return c.offers("/macs", func(page string) string { rows, _ := macRows(page); return rows[c.mac] })
 	}},
-	{name: "the Mac's page", route: "GET /macs/{name}", ask: func(c *wmCell) string { return c.offers("/macs/{mac}?tab=live", nil) }},
-	{name: "the page of their own job", route: "GET /jobs/{id}", ask: func(c *wmCell) string { return c.offers("/jobs/"+c.job(c.who, true), nil) }},
-	{name: "the page of another person's job", route: "GET /jobs/{id}", ask: func(c *wmCell) string { return c.offers("/jobs/"+c.job(c.other, true), nil) }},
-	{name: "the page of another person's queued job", route: "GET /jobs/{id}", ask: func(c *wmCell) string { return c.offers("/jobs/"+c.job(c.other, false), nil) }},
-	{name: "My Macs", route: "GET /my-macs", ask: func(c *wmCell) string { return c.offers("/my-macs", nil) }},
-	{name: "My Macs, by the Mac's name", route: "GET /my-macs/{name}", ask: func(c *wmCell) string { return c.offers("/my-macs/{mac}", nil) }},
-	{name: "the cancel of another person's job on its page", route: "POST /jobs/{id}/cancel", ask: func(c *wmCell) string { return c.form("/jobs/" + c.job(c.other, false) + "/cancel") }},
-	{name: "a retry of another person's job on its page", route: "POST /jobs/{id}/retry", ask: func(c *wmCell) string { return c.form("/jobs/" + c.job(c.other, true) + "/retry") }},
-	{name: "the report of another person's job, published on its page", route: "POST /jobs/{id}/publish", ask: func(c *wmCell) string { return c.form("/jobs/" + c.job(c.other, true) + "/publish") }},
-	{name: "Done on the Compare's page", route: "POST /compares/{id}/done", ask: func(c *wmCell) string {
+	{name: "the Mac's page", ask: func(c *wmCell) string { return c.offers("/macs/{mac}?tab=live", nil) }},
+	{name: "the page of their own job", ask: func(c *wmCell) string { return c.offers("/jobs/"+c.job(c.who, true), nil) }},
+	{name: "the page of another person's job", ask: func(c *wmCell) string { return c.offers("/jobs/"+c.job(c.other, true), nil) }},
+	{name: "the page of another person's queued job", ask: func(c *wmCell) string { return c.offers("/jobs/"+c.job(c.other, false), nil) }},
+	{name: "My Macs", ask: func(c *wmCell) string { return c.offers("/my-macs", nil) }},
+	{name: "My Macs, by the Mac's name", ask: func(c *wmCell) string { return c.offers("/my-macs/{mac}", nil) }},
+	{name: "the Releases page", ask: func(c *wmCell) string {
+		c.released()
+		return c.offers("/releases?open="+c.release(), func(page string) string {
+			return regexp.MustCompile(`(?s)<tr class="release-mac" id="release-` + c.release() + `-mac-` + c.mac + `">.*?</tr>`).FindString(page)
+		})
+	}},
+	{name: "the cancel of another person's job on its page", ask: func(c *wmCell) string { return c.form("/jobs/" + c.job(c.other, false) + "/cancel") }},
+	{name: "a retry of another person's job on its page", ask: func(c *wmCell) string { return c.form("/jobs/" + c.job(c.other, true) + "/retry") }},
+	{name: "the report of another person's job, published on its page", ask: func(c *wmCell) string { return c.form("/jobs/" + c.job(c.other, true) + "/publish") }},
+	{name: "Done on the Compare's page", ask: func(c *wmCell) string {
 		return c.form("/compares/" + c.job(c.other, false, func(j *api.Job) { j.Spec.Compare = &api.CompareSpec{} }) + "/done")
 	}},
-	{name: "the end of the Mac's enrollment on the People page", route: "POST /people/{id}/enrollments/{mac}/end", ask: func(c *wmCell) string {
+	{name: "the end of the Mac's enrollment on the People page", ask: func(c *wmCell) string {
 		return c.form(fmt.Sprintf("/people/%d/enrollments/{mac}/end", lrLinus))
 	}},
 	wmPage("the at-the-Mac macOS run on the Mac's page", "/macs/{mac}/macos/at-mac", nil),
@@ -332,10 +348,11 @@ var wmActs = []wmAct{
 	wmPage("the Mac's Availability window on My Macs", "/my-macs/{mac}/window", func(*wmCell) []string { return []string{"always", "1"} }),
 	wmPage("the Mac's macOS set-up", "/my-macs/{mac}/macos", nil),
 	wmPage("the Mac leaving the lab", "/my-macs/{mac}/leave", nil),
+	wmPage("a report of the Mac's, deleted on My Macs", "/my-macs/{mac}/reports/r1/delete", nil),
 
 	// What is read.
-	{name: "the fleet", route: "GET /api/devices", ask: func(c *wmCell) string { return c.lists("/api/devices", `"name":"`+c.mac+`"`) }},
-	{name: "the jobs", route: "GET /api/jobs", ask: func(c *wmCell) string {
+	{name: "the fleet", ask: func(c *wmCell) string { return c.lists("/api/devices", `"name":"`+c.mac+`"`) }},
+	{name: "the jobs", ask: func(c *wmCell) string {
 		return c.lists("/api/jobs?device={mac}", `"id":"`+c.job(c.other, true)+`"`)
 	}},
 	wmAPI("the Mac", "GET", "/api/devices/{mac}", nil),
@@ -343,6 +360,7 @@ var wmActs = []wmAct{
 	wmAPI("the Mac's port", "GET", "/api/devices/{mac}/oob", nil),
 	wmAPI("the Mac's last screen", "GET", "/api/devices/{mac}/screen", nil),
 	wmAPI("the Mac's kept screens", "GET", "/api/devices/{mac}/screens", nil),
+	wmAPI("one of the Mac's kept screens", "GET", "/api/devices/{mac}/screens/boot.png", nil),
 	wmAPI("the Mac's Audit log", "GET", "/api/devices/{mac}/audit", nil),
 	wmAPI("the Mac's lab exec lines", "GET", "/api/devices/{mac}/execs", nil),
 	wmAPI("the Mac's macOS side", "GET", "/api/devices/{mac}/macos", nil),
@@ -404,6 +422,38 @@ func (c *wmCell) lists(path, what string) string {
 	return "200 without it"
 }
 
+// wmNoUpload names an upload in parts that nobody started.
+var wmNoUpload = sha256Hex("no upload")
+
+// release is a Release of the cell's own, named after its Mac.
+func (c *wmCell) release() string { return "rel-" + c.mac }
+
+// manifest is a manifest of the cell's Release for the cell's Mac, approved
+// by two people the lab knows, and its payload list.
+func (c *wmCell) manifest() (manifest, payload string) {
+	c.l.t.Helper()
+	manifest, payload = manifestNaming(c.release(), "payload/linux-aurora.files.sha256")
+	var m map[string]any
+	if err := json.Unmarshal([]byte(manifest), &m); err != nil {
+		c.l.t.Fatal(err)
+	}
+	macs := m["macs"].(map[string]any)
+	m["macs"], m["approved_by"] = map[string]any{c.mac: macs["sim-mac"]}, []int64{ownerID, maintainerID}
+	b, _ := json.Marshal(m)
+	return string(b), payload
+}
+
+// released lists the cell's Release as a freeze of its manifest would, for
+// the cell's Mac, with a passed Installed run of it there.
+func (c *wmCell) released() {
+	c.l.t.Helper()
+	c.l.n++
+	at := c.l.s.now()
+	relFreeze(c.l.t, c.l.s, c.release(), at.Add(-2*time.Hour), Person{AccountID: c.l.admin.id, Handle: c.l.admin.handle}, kernelPackage(c.release()+"-1"),
+		api.ReleaseMac{Mac: c.mac, DeviceID: c.v.snapshot().ID, Board: "apple,j316s", Configuration: "j316s, 10 CPU and 16 GPU cores"})
+	relRun(c.l.t, c.l.s, fmt.Sprintf("j1114-%06d-0001", c.l.n), c.release(), c.mac, at.Add(-time.Hour), api.OutcomePass)
+}
+
 // did is the answer of one of the lab's own actors: what labd's function
 // told it.
 func (c *wmCell) did(code int, err error) string {
@@ -418,6 +468,17 @@ func (l *wmLab) artifact(of string) string {
 	l.t.Helper()
 	sha := sha256Hex(of)
 	l.stored(sha)
+	return sha
+}
+
+// holds has the lab hold this as an artifact, and is its sha256.
+func (l *wmLab) holds(content string) string {
+	l.t.Helper()
+	sha := sha256Hex(content)
+	l.stored(sha)
+	if err := os.WriteFile(l.s.artifactPath(sha), []byte(content), 0o644); err != nil {
+		l.t.Fatal(err)
+	}
 	return sha
 }
 
@@ -438,11 +499,12 @@ type wmLab struct {
 	*signInLab
 	admin, maintainer, member, volunteer, another, other wmWho
 	n                                                    int
+	heard                                                *wmHeard
 }
 
-func newWMLab(t *testing.T) *wmLab {
+func newWMLab(t *testing.T, heard *wmHeard) *wmLab {
 	t.Helper()
-	l := &wmLab{signInLab: pagesLab(t, func(c *Config) {
+	l := &wmLab{heard: heard, signInLab: pagesLab(t, func(c *Config) {
 		c.MachineIDKey = testMachineIDKey()
 		c.MTeamBuilds = true
 		c.AgentBinary = filepath.Join(c.DataDir, "lab-agent")
@@ -470,6 +532,7 @@ func newWMLab(t *testing.T) *wmLab {
 	}
 	l.lrMac("veras-mac", "", lrVolunteers(api.AccessFull, l.s.now().Add(24*time.Hour)))
 	l.lrLend("veras-mac", wmVera)
+	heard.hear(l.signInLab)
 	return l
 }
 
@@ -545,6 +608,7 @@ func (l *wmLab) cell(act wmAct, volunteers bool, who wmWho, state string) string
 		l.other.b.mustLease(mac, l.other.handle, time.Hour)
 	}
 	c := &wmCell{l: l, who: who, other: l.other, mac: mac, v: v, state: state}
+	l.heard.about(v)
 	if who.b == nil {
 		if act.lab == nil {
 			return "-"
@@ -563,12 +627,14 @@ var wmLegend = []string{
 }
 
 func TestWhoMayActOnAMac(t *testing.T) {
-	got := slices.Clone(wmLegend)
+	got, heard := slices.Clone(wmLegend), &wmHeard{}
 	for _, act := range wmActs {
-		l := newWMLab(t)
+		l := newWMLab(t, heard)
 		got = append(got, l.answers(act, false)...)
 		got = append(got, l.answers(act, true)...)
 	}
+	// Each route the table asked through asked may about its own act.
+	heard.askedTheirActs(t)
 	text := strings.Join(got, "\n") + "\n"
 	file := filepath.Join("testdata", "who-may-act.txt")
 	want, _ := os.ReadFile(file)

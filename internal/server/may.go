@@ -276,6 +276,77 @@ func toChangeWindow(asAdmin bool, enrollment string, override *bool) act {
 // refusal is what anyone else is told.
 func toOverrideWindow(refusal string) act { return act{kind: windowOverrideAct, why: refusal} }
 
+// macActs is every route through which a person asks something of a Mac,
+// and the act its handler asks may about: a page that offers several is
+// under one of them. A route that is not here asks nothing of a Mac, or
+// has skipped may: TestEveryRouteSaysWhatItAsksOfAMac holds each route to
+// one or the other, and the table of who may act to asking.
+var macActs = map[string]actKind{
+	"POST /api/devices/{name}/exec":                execAct,
+	"POST /api/jobs":                               jobAct,
+	"POST /api/mesa/jobs":                          jobAct,
+	"POST /api/jobs/{id}/retry":                    jobAct,
+	"POST /api/jobs/{id}/cancel":                   cancelAct,
+	"POST /api/jobs/{id}/publish":                  publishAct,
+	"POST /api/devices/{name}/reset":               resetAct,
+	"POST /api/devices/{name}/lease":               leaseAct,
+	"DELETE /api/devices/{name}/lease":             endLeaseAct,
+	"POST /api/devices/{name}/screenshot":          watchAct,
+	"GET /api/devices/{name}/logs":                 watchAct,
+	"GET /api/stream":                              watchAct,
+	"GET /api/devices/{name}/screen":               screensAct,
+	"GET /api/devices/{name}/screens":              screensAct,
+	"GET /api/devices/{name}/screens/{file}":       screensAct,
+	"POST /api/devices/{name}/sign-in":             signInAct,
+	"GET /auth/github/callback":                    signInAct, // when it ends a lab sign-in
+	"POST /api/devices/{name}/recovery-mode":       recoveryModeAct,
+	"POST /api/devices/{name}/agent-update":        agentUpdateAct,
+	"POST /api/devices/{name}/window":              windowAct,
+	"POST /api/devices/{name}/counted":             countedAct,
+	"POST /api/devices/{name}/macos/at-mac":        atMacAct,
+	"POST /api/installed/{release}/manifest":       freezeManifestAct,
+	"POST /api/installed/{release}/entry/{device}": freezeAct,
+	"POST /api/installed/{release}/promote":        promoteAct,
+	"POST /api/compares":                           compareAct,
+	"POST /api/perf/rerun":                         perfRerunAct,
+	"POST /api/builds":                             buildAct,
+	"POST /api/artifacts":                          uploadForAct,
+	"POST /api/artifacts/uploads":                  uploadForAct,
+	"PUT /api/artifacts/uploads/{sha}/parts/{n}":   uploadForAct,
+	"POST /api/artifacts/uploads/{sha}/close":      uploadForAct,
+	"POST /api/agent/upload":                       agentUploadAct,
+
+	"GET /boot":                                   bootAct,
+	"POST /boot":                                  bootAct,
+	"GET /jobs/{id}":                              cancelAct,
+	"POST /jobs/{id}/cancel":                      cancelAct,
+	"POST /jobs/{id}/retry":                       jobAct,
+	"POST /jobs/{id}/publish":                     publishAct,
+	"POST /compares/{id}/done":                    doneAct,
+	"GET /macs":                                   leaseAct,
+	"GET /macs/{name}":                            watchAct,
+	"POST /macs/{name}/lease":                     leaseAct,
+	"POST /macs/{name}/renew":                     renewAct,
+	"POST /macs/{name}/release":                   releaseAct,
+	"POST /macs/{name}/hard-reset":                resetAct,
+	"POST /macs/{name}/window":                    windowAct,
+	"POST /macs/{name}/counted":                   countedAct,
+	"POST /macs/{name}/macos/at-mac":              atMacAct,
+	"POST /people/{id}/leases/{mac}/end":          endLeaseAct,
+	"GET /releases":                               promoteAct,
+	"POST /releases/{release}/macs/{mac}/promote": promoteAct,
+	"GET /my-macs":                                ownMacAct,
+	"GET /my-macs/{name}":                         ownMacAct,
+	"POST /my-macs/{name}/pause":                  ownMacAct,
+	"POST /my-macs/{name}/resume":                 ownMacAct,
+	"POST /my-macs/{name}/limit":                  ownMacAct,
+	"POST /my-macs/{name}/remove-limit":           ownMacAct,
+	"POST /my-macs/{name}/window":                 ownMacAct,
+	"POST /my-macs/{name}/macos":                  ownMacAct,
+	"POST /my-macs/{name}/leave":                  ownMacAct,
+	"POST /my-macs/{name}/reports/{id}/delete":    ownMacAct,
+}
+
 // errLeased is the answer to what leaves a Mac under a Lease alone,
 // errNoLease to what needs the person's own Lease still, and errNotTheirs to
 // what is someone else's to do: the caller has the words for each.
