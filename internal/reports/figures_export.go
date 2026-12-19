@@ -14,6 +14,10 @@ import (
 // reason code. A Release is named by its kernel version and verdict state
 // alone, and a Mac by nothing at all.
 
+// PerfExport is that data as JSON writes it, for the contract of labd's API
+// to tell its shape.
+type PerfExport = perfExport
+
 type perfExport struct {
 	License        perfLicense        `json:"license"`
 	GeneratedAt    string             `json:"generated_at"`

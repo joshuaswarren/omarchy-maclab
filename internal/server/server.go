@@ -1067,8 +1067,12 @@ func (s *Server) apiRoutes() []route {
 //	go test ./internal/server -run TestTheContract -update
 //
 // gives is the answer as its Go type, never nil where labd never answers
-// null, or a media for an answer that is no JSON of a Go type. A refusal is
-// one sentence of text on every route.
+// null, oneOf them where it has more than one shape, or a media for an
+// answer that is no JSON of a Go type. A refusal is one sentence of text on
+// every route. The contract's test calls each route on a labd that serves
+// and holds its answer to what is said here. It also says with which
+// credential a route is called: none where anyone may call, else a Web pass,
+// unless the test names the route among those a Lab token reaches.
 var webRoutes = []webRoute{
 	{route: "GET /api/devices", area: inFleet, says: "The Macs the viewer sees.", gives: []DeviceView{}, relay: true},
 	{route: "GET /api/devices/{name}", area: inFleet, says: "One Mac, with its kernel events of the last 24 hours.", gives: deviceWithEvents{}, relay: true},
@@ -1076,12 +1080,15 @@ var webRoutes = []webRoute{
 	{route: "POST /api/devices/{name}/lease", area: inFleet, says: "Take a Lease on the Mac, or renew one's own.", takes: api.LeaseRequest{}, gives: api.Lease{}},
 	{route: "DELETE /api/devices/{name}/lease", area: inFleet, says: "Release one's Lease. With force a Maintainer ends another person's, saying why.", query: []string{"holder", "force", "why"}, gives: plainText},
 	{route: "GET /api/devices/{name}/leases", area: inFleet, says: "The Mac's Lease record, the latest first.", query: []string{"limit"}, gives: []api.LeaseEvent{}, relay: true},
-	{route: "POST /api/devices/{name}/reset", area: inFleet, says: "Hard reset the Mac. With prove it is a Proving reset on the port named.", query: []string{"prove"}, gives: plainText},
+	{route: "GET /api/devices/{name}/audit", area: inFleet, says: "The Mac's Audit log, for Maintainers and the Mac's Volunteer.", gives: []api.AuditEntry{}, relay: true, refuses: "M team member"},
+	{route: "GET /api/devices/{name}/execs", area: inFleet, says: "The Mac's Exec record as far as the viewer may read it, the latest first.", query: []string{"limit"}, gives: []api.ExecEvent{}, relay: true},
+	{route: "POST /api/devices/{name}/reset", area: inFleet, says: "Hard reset the Mac.", gives: plainText},
 	{route: "POST /api/devices/{name}/window", area: inFleet, says: "Change the weekly schedule of a Volunteer Mac's Availability window.", takes: api.WindowChange{}, gives: (*api.WindowWanted)(nil)},
 	{route: "POST /api/devices/{name}/counted", area: inFleet, says: "Mark a Volunteer's Mac Counted, or take the mark away.", takes: api.CountedRequest{}, gives: DeviceView{}},
 	{route: "POST /api/devices/{name}/end-enrollment", area: inFleet, says: "End the Mac's enrollment.", gives: plainText},
 	{route: "GET /api/devices/{name}/macos", area: inFleet, says: "The Mac's macOS side.", gives: api.MacOSSide{}, relay: true},
-	{route: "POST /api/devices/{name}/macos/at-mac", area: inFleet, says: "Say one is at the Mac for its macOS run: its Volunteer or a Maintainer.", gives: &api.MacOSRun{}},
+	{route: "GET /api/devices/{name}/macos-runs", area: inFleet, says: "The Mac's macOS run, the one that waits or the last; a Mac that had none is not found.", gives: &api.MacOSRun{}, relay: true},
+	{route: "POST /api/devices/{name}/macos/at-mac", area: inFleet, says: "Say one is at the Mac for its macOS run: a Maintainer, the Mac's Volunteer, or an M team member at a Lab-owned Mac.", gives: &api.MacOSRun{}},
 
 	{route: "POST /api/jobs", area: inJobs, says: "Queue a job.", takes: api.JobSpec{}, gives: &api.Job{}},
 	{route: "GET /api/jobs", area: inJobs, says: "The latest jobs the viewer sees, of one Mac or of all.", query: []string{"device", "limit"}, gives: []*api.Job{}, relay: true},
@@ -1095,25 +1102,25 @@ var webRoutes = []webRoute{
 	{route: "GET /api/v1/matrix.json", area: inReports, says: "The compatibility matrix, with each cell's agreement per machine, grouped by build, Release or model.", query: append([]string{"group"}, reports.FilterKeys...), gives: anyJSON},
 	{route: "GET /api/v1/aurora.json", area: inReports, says: "The Aurora feature-support table per chip generation, from Verified runs.", gives: anyJSON},
 
-	{route: "GET /api/v1/performance.json", area: inPerformance, says: "Omarchy against macOS on the same Macs, per Configuration, for one Benchmark set and Release.", query: []string{"set", "release", "volunteers"}, gives: anyJSON},
+	{route: "GET /api/v1/performance.json", area: inPerformance, says: "Omarchy against macOS on the same Macs, per Configuration, for one Benchmark set and Release.", query: []string{"set", "release", "volunteers"}, gives: reports.PerfExport{}},
 	{route: "POST /api/compares/{id}/done", area: inPerformance, says: "Say the hands-on part of a Compare is done.", gives: compareHandsDone{}},
 	{route: "POST /api/compares/{id}/publish", area: inPerformance, says: "Publish a Compare.", gives: &api.Job{}},
 
 	{route: "GET /api/builds", area: inReleases, says: "The latest builds.", query: []string{"limit"}, gives: []*api.Build{}, relay: true},
 	{route: "GET /api/builds/{id}", area: inReleases, says: "One build.", gives: &api.Build{}, relay: true},
-	{route: "GET /api/builds/{id}/log", area: inReleases, says: "A build's log, from an offset on.", query: []string{"offset"}, gives: plainText, relay: true},
+	{route: "GET /api/builds/{id}/log", area: inReleases, says: "A build's log: all of it, or with offset what it holds from that byte on, with where it now ends (X-Log-Offset) and the build's state (X-Build-State). With wait, in seconds, an answer with nothing new is held until there is more or the build ends.", query: []string{"offset", "wait"}, gives: plainText, tells: []string{"X-Log-Offset", "X-Build-State"}, relay: true},
 	{route: "GET /api/builds/{id}/files/{name}", area: inReleases, says: "One of the files a build made.", gives: media("*/*"), relay: true},
 	{route: "POST /api/builds/{id}/cancel", area: inReleases, says: "Cancel a build.", gives: plainText},
 	{route: "GET /api/sets", area: inReleases, says: "The package sets.", gives: []api.PackageSet{}, relay: true},
 	{route: "GET /api/sets/{name}", area: inReleases, says: "One package set.", gives: &api.PackageSet{}, relay: true},
 	{route: "GET /api/installed", area: inReleases, says: "The Releases, each with its verdict.", gives: []api.Release{}, relay: true},
 	{route: "POST /api/installed/{release}/verdict", area: inReleases, says: "Give a Release its verdict, change it or revoke it.", takes: api.VerdictRequest{}, gives: api.ReleaseAnswer{}},
-	{route: "POST /api/installed/{release}/promote", area: inReleases, says: "Promote a Release from its Installed run on a Mac.", takes: promoteReq{}, gives: map[string]any{}},
+	{route: "POST /api/installed/{release}/promote", area: inReleases, says: "Promote a Mac from a Release's Installed run that passed on it. Without confirm nothing changes and the answer is the sentence to confirm; with it, what was promoted.", takes: promoteReq{}, gives: oneOf{promotionAsked{}, promotionDone{}}},
 
 	{route: "GET /api/stream", area: inLive, says: "The live stream of what changes on the Macs, jobs and builds the viewer sees. The web relays it at /live.", query: []string{"device"}, gives: media("text/event-stream")},
 	{route: "POST /api/devices/{name}/screenshot", area: inLive, says: "Capture the Mac's screen now.", gives: api.ScreenResult{}},
 	{route: "GET /api/devices/{name}/screens", area: inLive, says: "The Mac's kept screens, the latest first.", gives: []screenFile{}, relay: true},
-	{route: "GET /api/devices/{name}/screens/{file}", area: inLive, says: "One kept screen; latest is the newest.", gives: media("image/jpeg"), relay: true},
+	{route: "GET /api/devices/{name}/screens/{file}", area: inLive, says: "One kept screen; latest is the newest, whose name is in X-Screen-Name.", gives: media("image/jpeg"), tells: []string{"X-Screen-Name"}, relay: true},
 	{route: "GET /api/devices/{name}/logs", area: inLive, says: "The Mac's journal or kernel log, read from the Mac now.", query: []string{"source", "lines", "unit"}, gives: plainText, relay: true},
 }
 

@@ -2,12 +2,12 @@ openapi: "3.1.0"
 info:
   title: "labd, as the lab's web calls it"
   version: "1"
-  description: "Every route of labd that the lab's web calls, with what it takes and what it answers. It is written from labd and held to it by a test: change labd, then write this file again with `go test ./internal/server -run TestTheContract -update`. Each route says which kinds of viewer may call it (x-lab-viewers), with which credential (x-lab-credential), and whether the web's read relay passes it on for a browser (x-lab-relay). The shapes are those of labd's Go types: in a body, a required member is one that `lab` always sends, and labd reads a missing one as empty. x-lab-pages is every page route labd serves today, each with what takes its place."
+  description: "Every route of labd that the lab's web calls, with what it takes and what it answers. It is written from labd and held to it by a test: change labd, then write this file again with `go test ./internal/server -run TestTheContract -update`. Each route says which kinds of viewer may call it (x-lab-viewers), with which credential (x-lab-credential), and whether the web's read relay passes it on for a browser (x-lab-relay). The shapes are those of labd's Go types. A body's shape is what labd reads: a required member is one that `lab` always sends, labd reads a missing one as empty, and it may still refuse a value the shape allows, saying why. x-lab-pages is every page route labd serves today, each with who may reach it (access), the routes of this contract that take its place (json), the tickets that bring what those do not give yet (tickets) and the page of the web that takes its place (page), empty until the web has it. What only a browser session reaches today says so (credential): what takes its place is called with a Web pass and never a Lab token, but for the routes it names under either."
 x-lab-viewers: ["Signed out", "Signed in, no role", "External volunteer", "M team member", Maintainer, Admin]
 x-lab-credentials:
   none: "No credential: anyone may call."
   "Lab token": "A Lab token, and no Web pass."
-  "Web pass": "A Web pass, which the lab's web makes for a signed-in person, and never a Lab token. What only a browser session reaches today is reached this way: making a Lab token, approving a request to lend, marking a person and the like."
+  "Web pass": "A Web pass, which the lab's web makes for a signed-in person, and never a Lab token. What only a browser session reaches today is reached this way: making a Lab token, approving a request to lend, marking a person and the like. So is every route that joins this contract, but one that `lab` or MCP is to call too."
   either: "A Lab token or a Web pass."
 tags:
   - name: fleet
@@ -186,20 +186,68 @@ paths:
                   $ref: "#/components/schemas/LeaseEvent"
         default:
           $ref: "#/components/responses/Refusal"
-  /api/devices/{name}/reset:
-    post:
+  /api/devices/{name}/audit:
+    get:
       tags: [fleet]
-      summary: "Hard reset the Mac. With prove it is a Proving reset on the port named."
-      x-lab-viewers: ["M team member", Maintainer, Admin]
+      summary: "The Mac's Audit log, for Maintainers and the Mac's Volunteer."
+      x-lab-viewers: ["External volunteer", Maintainer, Admin]
       x-lab-credential: either
+      x-lab-relay: true
       parameters:
         - name: name
           in: path
           required: true
           schema:
             type: string
-        - name: prove
+      responses:
+        "200":
+          description: "The answer."
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AuditEntry"
+        default:
+          $ref: "#/components/responses/Refusal"
+  /api/devices/{name}/execs:
+    get:
+      tags: [fleet]
+      summary: "The Mac's Exec record as far as the viewer may read it, the latest first."
+      x-lab-viewers: ["External volunteer", "M team member", Maintainer, Admin]
+      x-lab-credential: either
+      x-lab-relay: true
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: limit
           in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "The answer."
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ExecEvent"
+        default:
+          $ref: "#/components/responses/Refusal"
+  /api/devices/{name}/reset:
+    post:
+      tags: [fleet]
+      summary: "Hard reset the Mac."
+      x-lab-viewers: ["M team member", Maintainer, Admin]
+      x-lab-credential: either
+      parameters:
+        - name: name
+          in: path
+          required: true
           schema:
             type: string
       responses:
@@ -310,10 +358,32 @@ paths:
                 $ref: "#/components/schemas/MacOSSide"
         default:
           $ref: "#/components/responses/Refusal"
+  /api/devices/{name}/macos-runs:
+    get:
+      tags: [fleet]
+      summary: "The Mac's macOS run, the one that waits or the last; a Mac that had none is not found."
+      x-lab-viewers: [Maintainer, Admin]
+      x-lab-credential: either
+      x-lab-relay: true
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "The answer."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MacOSRun"
+        default:
+          $ref: "#/components/responses/Refusal"
   /api/devices/{name}/macos/at-mac:
     post:
       tags: [fleet]
-      summary: "Say one is at the Mac for its macOS run: its Volunteer or a Maintainer."
+      summary: "Say one is at the Mac for its macOS run: a Maintainer, the Mac's Volunteer, or an M team member at a Lab-owned Mac."
       x-lab-viewers: ["External volunteer", "M team member", Maintainer, Admin]
       x-lab-credential: either
       parameters:
@@ -562,7 +632,7 @@ paths:
             type: string
       responses:
         "200":
-          description: "The answer."
+          description: "The answer: JSON that labd writes from no Go type, so no shape of it is told."
           content:
             application/json:
               schema: {}
@@ -645,7 +715,7 @@ paths:
             type: string
       responses:
         "200":
-          description: "The answer."
+          description: "The answer: JSON that labd writes from no Go type, so no shape of it is told."
           content:
             application/json:
               schema: {}
@@ -659,7 +729,7 @@ paths:
       x-lab-credential: none
       responses:
         "200":
-          description: "The answer."
+          description: "The answer: JSON that labd writes from no Go type, so no shape of it is told."
           content:
             application/json:
               schema: {}
@@ -691,7 +761,8 @@ paths:
           description: "The answer."
           content:
             application/json:
-              schema: {}
+              schema:
+                $ref: "#/components/schemas/PerfExport"
         default:
           $ref: "#/components/responses/Refusal"
   /api/compares/{id}/done:
@@ -786,7 +857,7 @@ paths:
   /api/builds/{id}/log:
     get:
       tags: [releases]
-      summary: "A build's log, from an offset on."
+      summary: "A build's log: all of it, or with offset what it holds from that byte on, with where it now ends (X-Log-Offset) and the build's state (X-Build-State). With wait, in seconds, an answer with nothing new is held until there is more or the build ends."
       x-lab-viewers: [Maintainer, Admin]
       x-lab-credential: either
       x-lab-relay: true
@@ -800,9 +871,20 @@ paths:
           in: query
           schema:
             type: string
+        - name: wait
+          in: query
+          schema:
+            type: string
       responses:
         "200":
           description: "The answer."
+          headers:
+            X-Log-Offset:
+              schema:
+                type: string
+            X-Build-State:
+              schema:
+                type: string
           content:
             text/plain:
               schema:
@@ -943,7 +1025,7 @@ paths:
   /api/installed/{release}/promote:
     post:
       tags: [releases]
-      summary: "Promote a Release from its Installed run on a Mac."
+      summary: "Promote a Mac from a Release's Installed run that passed on it. Without confirm nothing changes and the answer is the sentence to confirm; with it, what was promoted."
       x-lab-viewers: [Maintainer, Admin]
       x-lab-credential: either
       parameters:
@@ -964,8 +1046,9 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: {}
+                anyOf:
+                  - $ref: "#/components/schemas/PromotionAsked"
+                  - $ref: "#/components/schemas/PromotionDone"
         default:
           $ref: "#/components/responses/Refusal"
 
@@ -1038,7 +1121,7 @@ paths:
   /api/devices/{name}/screens/{file}:
     get:
       tags: [live]
-      summary: "One kept screen; latest is the newest."
+      summary: "One kept screen; latest is the newest, whose name is in X-Screen-Name."
       x-lab-viewers: ["External volunteer", "M team member", Maintainer, Admin]
       x-lab-credential: either
       x-lab-relay: true
@@ -1056,6 +1139,10 @@ paths:
       responses:
         "200":
           description: "The answer."
+          headers:
+            X-Screen-Name:
+              schema:
+                type: string
           content:
             image/jpeg: {}
         default:
@@ -1124,6 +1211,30 @@ components:
         - to_sha256
         - outcome
         - at
+      additionalProperties: false
+    AuditEntry:
+      type: object
+      properties:
+        time:
+          type: string
+          format: date-time
+        maintainer:
+          type: string
+        volunteer_login:
+          type: string
+        job:
+          type: string
+        account_id:
+          type: integer
+        action:
+          type: string
+        refused:
+          type: string
+        end:
+          type: integer
+      required:
+        - time
+        - action
       additionalProperties: false
     BenchResult:
       type: object
@@ -1907,6 +2018,35 @@ components:
         - queued
         - screen_at
         - recent_events
+      additionalProperties: false
+    ExecEvent:
+      type: object
+      properties:
+        time:
+          type: string
+          format: date-time
+        mac:
+          type: string
+        account_id:
+          type: integer
+        handle:
+          type: string
+        command:
+          type: string
+        state:
+          type: string
+        exit_code:
+          type: integer
+        seconds:
+          type: number
+        why:
+          type: string
+      required:
+        - time
+        - mac
+        - handle
+        - command
+        - state
       additionalProperties: false
     Facts:
       type: object
@@ -2710,6 +2850,233 @@ components:
         - name
         - sha256
       additionalProperties: false
+    PerfCoverage:
+      type: object
+      properties:
+        measured:
+          type: integer
+        rows:
+          type: integer
+      required:
+        - measured
+        - rows
+      additionalProperties: false
+    PerfExcluded:
+      type: object
+      properties:
+        metric:
+          type: string
+        capacity:
+          type: integer
+        reason:
+          type: string
+      required:
+        - metric
+        - reason
+      additionalProperties: false
+    PerfExport:
+      type: object
+      properties:
+        license:
+          $ref: "#/components/schemas/PerfLicense"
+        generated_at:
+          type: string
+        set:
+          type: string
+        release:
+          anyOf:
+            - $ref: "#/components/schemas/PerfExportRelease"
+            - type: "null"
+        volunteers:
+          type: boolean
+        configurations:
+          type: [array, "null"]
+          items:
+            $ref: "#/components/schemas/PerfExportConfig"
+      required:
+        - license
+        - generated_at
+        - set
+        - release
+        - volunteers
+        - configurations
+      additionalProperties: false
+    PerfExportAdded:
+      type: object
+      properties:
+        metric:
+          type: string
+        category:
+          type: string
+        unit:
+          type: string
+        higher_is_better:
+          type: boolean
+        adds:
+          type: [array, "null"]
+          items:
+            type: string
+        macs:
+          type: integer
+        omarchy:
+          type: [number, "null"]
+        macos:
+          type: [number, "null"]
+        ratio:
+          type: [number, "null"]
+        reason:
+          type: [string, "null"]
+      required:
+        - metric
+        - category
+        - unit
+        - higher_is_better
+        - adds
+        - macs
+        - omarchy
+        - macos
+        - ratio
+        - reason
+      additionalProperties: false
+    PerfExportCategory:
+      type: object
+      properties:
+        name:
+          type: string
+        figure:
+          type: [number, "null"]
+        coverage:
+          $ref: "#/components/schemas/PerfCoverage"
+        excluded:
+          type: [array, "null"]
+          items:
+            $ref: "#/components/schemas/PerfExcluded"
+      required:
+        - name
+        - figure
+        - coverage
+        - excluded
+      additionalProperties: false
+    PerfExportComparison:
+      type: object
+      properties:
+        volunteer:
+          type: boolean
+        macos_version:
+          type: string
+        macos_build:
+          type: string
+        macs_paired:
+          type: integer
+        coverage:
+          $ref: "#/components/schemas/PerfCoverage"
+        overall:
+          type: [number, "null"]
+        categories:
+          type: [array, "null"]
+          items:
+            $ref: "#/components/schemas/PerfExportCategory"
+        metrics:
+          type: [array, "null"]
+          items:
+            $ref: "#/components/schemas/PerfExportMetric"
+      required:
+        - volunteer
+        - macos_version
+        - macos_build
+        - macs_paired
+        - coverage
+        - overall
+        - categories
+        - metrics
+      additionalProperties: false
+    PerfExportConfig:
+      type: object
+      properties:
+        board:
+          type: string
+        name:
+          type: string
+        chip:
+          type: string
+        cpu_cores:
+          type: integer
+        gpu_cores:
+          type: integer
+        headline:
+          anyOf:
+            - $ref: "#/components/schemas/PerfExportComparison"
+            - type: "null"
+        volunteers:
+          $ref: "#/components/schemas/PerfExportComparison"
+        added:
+          type: array
+          items:
+            $ref: "#/components/schemas/PerfExportAdded"
+      required:
+        - board
+        - name
+        - chip
+        - cpu_cores
+        - gpu_cores
+        - headline
+      additionalProperties: false
+    PerfExportMetric:
+      type: object
+      properties:
+        metric:
+          type: string
+        category:
+          type: string
+        unit:
+          type: string
+        higher_is_better:
+          type: boolean
+        capacity:
+          type: integer
+        macs:
+          type: integer
+        omarchy:
+          type: [number, "null"]
+        macos:
+          type: [number, "null"]
+        ratio:
+          type: [number, "null"]
+        reason:
+          type: [string, "null"]
+      required:
+        - metric
+        - category
+        - unit
+        - higher_is_better
+        - macs
+        - omarchy
+        - macos
+        - ratio
+        - reason
+      additionalProperties: false
+    PerfExportRelease:
+      type: object
+      properties:
+        kernel:
+          type: string
+        verdict:
+          type: string
+      required:
+        - kernel
+        - verdict
+      additionalProperties: false
+    PerfLicense:
+      type: object
+      properties:
+        id:
+          type: string
+        url:
+          type: string
+      required:
+        - id
+        - url
+      additionalProperties: false
     PerformanceResult:
       type: object
       properties:
@@ -2790,6 +3157,41 @@ components:
       required:
         - device
         - job
+      additionalProperties: false
+    PromotionAsked:
+      type: object
+      properties:
+        confirm:
+          type: string
+        warnings:
+          type: [array, "null"]
+          items:
+            type: string
+      required:
+        - confirm
+        - warnings
+      additionalProperties: false
+    PromotionDone:
+      type: object
+      properties:
+        job:
+          type: string
+        known_good:
+          type: string
+        log:
+          type: string
+        promoted:
+          type: string
+        warnings:
+          type: [array, "null"]
+          items:
+            type: string
+      required:
+        - job
+        - known_good
+        - log
+        - promoted
+        - warnings
       additionalProperties: false
     PublishedReport:
       type: object
@@ -3308,10 +3710,13 @@ x-lab-pages:
   - route: "GET /sign-in/mac/{id}"
     access: Anyone
     tickets: [132]
+    credential: "Web pass"
     page: ""
   - route: "GET /me"
     access: SignedIn
     tickets: [135, 137]
+    credential: "Web pass"
+    either: ["GET /api/me"]
     page: ""
   - route: "POST /me/tokens"
     access: SignedIn
@@ -3401,7 +3806,10 @@ x-lab-pages:
     access: SignedIn
     json:
       - "GET /api/devices/{name}"
+      - "GET /api/devices/{name}/audit"
+      - "GET /api/devices/{name}/execs"
       - "GET /api/devices/{name}/macos"
+      - "GET /api/devices/{name}/macos-runs"
       - "GET /api/jobs"
     tickets: [139]
     page: ""
@@ -3468,6 +3876,9 @@ x-lab-pages:
     json:
       - "GET /api/devices/{name}"
       - "GET /api/devices/{name}/leases"
+      - "GET /api/devices/{name}/audit"
+      - "GET /api/devices/{name}/execs"
+      - "GET /api/devices/{name}/macos-runs"
       - "GET /api/devices/{name}/screens"
       - "GET /api/devices/{name}/screens/{file}"
       - "GET /api/devices/{name}/logs"

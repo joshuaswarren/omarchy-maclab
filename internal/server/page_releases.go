@@ -293,9 +293,9 @@ func (s *Server) pPromote(w http.ResponseWriter, r *http.Request) {
 	if no := (*refusal)(nil); errors.As(err, &no) && no.code == http.StatusNotFound {
 		err = refuse(http.StatusConflict, "%s", no.msg)
 	}
-	if sentence, _ := out["confirm"].(string); err == nil && !req.Confirm {
+	if asked, _ := out.(promotionAsked); err == nil && !req.Confirm {
 		s.showReleases(w, r, http.StatusOK, release, "", &releaseAsking{Action: "/releases/" + url.PathEscape(release) + "/macs/" + url.PathEscape(mac) + "/promote",
-			Sentence: sentence, Back: releasePath(release)})
+			Sentence: asked.Confirm, Back: releasePath(release)})
 		return
 	}
 	s.releaseDone(w, r, release, err)

@@ -9,8 +9,10 @@ type pageToday struct {
 	note    string   // what becomes of a page that needs neither
 	page    string   // the page of the web that takes its place
 	// browserOnly is a page only a browser session reaches today: the JSON
-	// that takes its place is called with a Web pass and never a Lab token.
+	// that takes its place is called with a Web pass and never a Lab token,
+	// but the routes of either, which `lab` or MCP is to call too.
 	browserOnly bool
+	either      []string
 }
 
 // browserOnly is a page route that has no JSON yet, so that only a browser
@@ -54,10 +56,11 @@ var pagesToday = []pageToday{
 	{route: "GET /sign-in", tickets: []int{144}, note: "Sign-in is the web's own."},
 	{route: "GET /auth/github/callback", tickets: []int{144}, note: "Sign-in is the web's own."},
 	{route: "POST /sign-out", tickets: []int{144}, note: "Sign-in is the web's own."},
-	{route: "GET /sign-in/mac/{id}", tickets: []int{132}},
+	browserOnly("GET /sign-in/mac/{id}", 132),
 
-	// A person's own account.
-	{route: "GET /me", tickets: []int{135, 137}},
+	// A person's own account. Who the person is to the lab (ticket 135) is
+	// for `lab` and MCP too; the rest is the person's alone.
+	{route: "GET /me", tickets: []int{135, 137}, browserOnly: true, either: []string{"GET /api/me"}},
 	browserOnly("POST /me/tokens", 137),
 	browserOnly("POST /me/tokens/{token}/renew", 137),
 	browserOnly("POST /me/tokens/{token}/revoke", 137),
@@ -79,7 +82,7 @@ var pagesToday = []pageToday{
 
 	// A Volunteer's own Mac.
 	{route: "GET /my-macs", calls: []string{"GET /api/devices"}, tickets: []int{139}},
-	{route: "GET /my-macs/{name}", calls: []string{"GET /api/devices/{name}", "GET /api/devices/{name}/macos", "GET /api/jobs"}, tickets: []int{139}},
+	{route: "GET /my-macs/{name}", calls: []string{"GET /api/devices/{name}", "GET /api/devices/{name}/audit", "GET /api/devices/{name}/execs", "GET /api/devices/{name}/macos", "GET /api/devices/{name}/macos-runs", "GET /api/jobs"}, tickets: []int{139}},
 	{route: "POST /my-macs/{name}/window", calls: []string{"POST /api/devices/{name}/window"}, tickets: []int{139}},
 	browserOnly("POST /my-macs/{name}/pause", 139),
 	browserOnly("POST /my-macs/{name}/resume", 139),
@@ -93,7 +96,7 @@ var pagesToday = []pageToday{
 
 	// The fleet.
 	{route: "GET /macs", calls: []string{"GET /api/devices"}, tickets: []int{140}},
-	{route: "GET /macs/{name}", calls: []string{"GET /api/devices/{name}", "GET /api/devices/{name}/leases", "GET /api/devices/{name}/screens", "GET /api/devices/{name}/screens/{file}", "GET /api/devices/{name}/logs", "POST /api/devices/{name}/screenshot", "GET /api/jobs", "GET /api/stream"}, tickets: []int{135, 174}},
+	{route: "GET /macs/{name}", calls: []string{"GET /api/devices/{name}", "GET /api/devices/{name}/leases", "GET /api/devices/{name}/audit", "GET /api/devices/{name}/execs", "GET /api/devices/{name}/macos-runs", "GET /api/devices/{name}/screens", "GET /api/devices/{name}/screens/{file}", "GET /api/devices/{name}/logs", "POST /api/devices/{name}/screenshot", "GET /api/jobs", "GET /api/stream"}, tickets: []int{135, 174}},
 	{route: "POST /macs/{name}/lease", calls: []string{"POST /api/devices/{name}/lease"}},
 	{route: "POST /macs/{name}/renew", calls: []string{"POST /api/devices/{name}/lease"}},
 	{route: "POST /macs/{name}/release", calls: []string{"DELETE /api/devices/{name}/lease"}},
