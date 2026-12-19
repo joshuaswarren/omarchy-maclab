@@ -29,8 +29,13 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+      # The answers go to GitHub through a pipe, which fails when the script
+      # does only under pipefail. With no answer every job that asks for one
+      # would be skipped, and a skip passes.
       - id: changes
-        run: .github/scripts/changes "${{ github.event.pull_request.base.sha }}" | tee -a "$GITHUB_OUTPUT"
+        run: |
+          set -o pipefail
+          .github/scripts/changes "${{ github.event.pull_request.base.sha }}" | tee -a "$GITHUB_OUTPUT"
 
   go-linux:
     # labd, oobd and lab-builder run on macOS; lab-agent runs on Linux.

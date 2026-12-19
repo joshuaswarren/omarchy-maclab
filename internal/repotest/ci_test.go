@@ -165,6 +165,72 @@ func TestTheImportsStepPassesOnlyWhenItsTestRanAndPassed(t *testing.T) {
 	}
 }
 
+// The changes job hands the script's answers to GitHub by way of a pipe,
+// and under bash -e a pipe ends as its last command did. A script that
+// failed would leave no answer, every job that asks for one would be
+// skipped, and a skip passes. So the step's lines are run here as GitHub
+// runs them, with a stand-in for the script: the step fails when the script
+// does.
+func TestTheChangesStepFailsWhenItsScriptDoes(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("needs bash")
+	}
+	_, text := testsWorkflowJobs(t)
+	if strings.Contains(text["changes"], "shell:") {
+		t.Fatal("the changes job names a shell, and this test runs its step under GitHub's own choice")
+	}
+	var lines string
+	if m := regexp.MustCompile(`(?m)^        run: \|\n((?:          .*\n)+)`).FindAllStringSubmatch(text["changes"], -1); len(m) == 1 {
+		lines = regexp.MustCompile(`(?m)^          `).ReplaceAllString(m[0][1], "")
+	} else if m := regexp.MustCompile(`(?m)^        run: ([^|\n].*)\n`).FindAllStringSubmatch(text["changes"], -1); len(m) == 1 {
+		lines = m[0][1] + "\n"
+	} else {
+		t.Fatal("the changes job does not have one step of lines to run")
+	}
+	if !strings.Contains(lines, ".github/scripts/changes ") || !strings.Contains(lines, `"$GITHUB_OUTPUT"`) {
+		t.Fatalf("the changes job's step does not hand the script's answers to GitHub:\n%s", lines)
+	}
+	// GitHub puts its own values in before bash sees the lines.
+	lines = regexp.MustCompile(`\$\{\{[^}]*\}\}`).ReplaceAllString(lines, "0000000")
+	dir := t.TempDir()
+	step, answers := filepath.Join(dir, "step"), filepath.Join(dir, "answers")
+	if err := os.WriteFile(step, []byte(lines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, ".github", "scripts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".github", "scripts", "changes"), []byte("#!/bin/sh\nprintf '%s' \"$CHANGES_SAYS\"\nexit \"$CHANGES_ENDS\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		when, says string
+		ends       int
+		passes     bool
+	}{
+		{"the script answered", "go=true\nscripts=false\n", 0, true},
+		{"the script failed with no answer", "", 128, false},
+		{"the script failed after its first answer", "go=true\n", 1, false},
+	} {
+		if err := os.WriteFile(answers, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("bash", "-e", step)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GITHUB_OUTPUT="+answers, "CHANGES_SAYS="+c.says, "CHANGES_ENDS="+strconv.Itoa(c.ends))
+		out, err := cmd.CombinedOutput()
+		if _, ended := err.(*exec.ExitError); err != nil && !ended {
+			t.Fatal(err)
+		}
+		if passed := err == nil; passed != c.passes {
+			t.Errorf("when %s, the step ended with status %d:\n%s", c.when, cmd.ProcessState.ExitCode(), out)
+		}
+		if got := read(t, dir, "answers"); c.passes && got != c.says {
+			t.Errorf("when %s, GitHub was handed %q, want %q", c.when, got, c.says)
+		}
+	}
+}
+
 // changes runs .github/scripts/changes in dir against base and returns the
 // names it answered true for, in its order, and every name it answered.
 func changes(t *testing.T, dir, base string) (needed string, names []string) {
