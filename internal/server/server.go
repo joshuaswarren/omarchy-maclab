@@ -1043,7 +1043,7 @@ func hashSecret(s string) string {
 
 func (s *Server) Handler() http.Handler {
 	m := http.NewServeMux()
-	for _, rt := range append(append(append(append(s.routes(), s.exportRoutes()...), s.macosRoutes()...), s.compareRoutes()...), append(append(s.perfRoutes(), s.perfPublishRoutes()...), s.perfRunRoutes()...)...) {
+	for _, rt := range s.apiRoutes() {
 		s.register(m, rt)
 	}
 	// The interface's own files and pages: each page says who may open it.
@@ -1052,6 +1052,72 @@ func (s *Server) Handler() http.Handler {
 		m.HandleFunc(p.pattern, s.pageHandler(p))
 	}
 	return bodyDeadlines(s.edge(s.answerCuts(s.capBodies(s.withPages(m)))))
+}
+
+// apiRoutes is labd's whole route table, the pages' own aside.
+func (s *Server) apiRoutes() []route {
+	return slices.Concat(s.routes(), s.exportRoutes(), s.macosRoutes(), s.compareRoutes(), s.perfRoutes(), s.perfPublishRoutes(), s.perfRunRoutes())
+}
+
+// webRoutes are the routes the lab's web calls, and what api/openapi.yaml
+// says of each beyond what its reach and its Go types already say. A route
+// is marked for the web here and nowhere else, and the contract is written
+// from this table:
+//
+//	go test ./internal/server -run TestTheContract -update
+//
+// gives is the answer as its Go type, never nil where labd never answers
+// null, or a media for an answer that is no JSON of a Go type. A refusal is
+// one sentence of text on every route.
+var webRoutes = []webRoute{
+	{route: "GET /api/devices", area: inFleet, says: "The Macs the viewer sees.", gives: []DeviceView{}, relay: true},
+	{route: "GET /api/devices/{name}", area: inFleet, says: "One Mac, with its kernel events of the last 24 hours.", gives: deviceWithEvents{}, relay: true},
+	{route: "PATCH /api/devices/{name}", area: inFleet, says: "Change what the lab keeps of a Mac, its Mac handle among it.", takes: api.DevicePatch{}, gives: DeviceView{}},
+	{route: "POST /api/devices/{name}/lease", area: inFleet, says: "Take a Lease on the Mac, or renew one's own.", takes: api.LeaseRequest{}, gives: api.Lease{}},
+	{route: "DELETE /api/devices/{name}/lease", area: inFleet, says: "Release one's Lease. With force a Maintainer ends another person's, saying why.", query: []string{"holder", "force", "why"}, gives: plainText},
+	{route: "GET /api/devices/{name}/leases", area: inFleet, says: "The Mac's Lease record, the latest first.", query: []string{"limit"}, gives: []api.LeaseEvent{}, relay: true},
+	{route: "GET /api/devices/{name}/audit", area: inFleet, says: "The Mac's Audit log, for Maintainers and the Mac's Volunteer.", gives: []api.AuditEntry{}, refuses: "M team member", relay: true},
+	{route: "GET /api/devices/{name}/execs", area: inFleet, says: "The Mac's Exec record, the latest first.", query: []string{"limit"}, gives: []api.ExecEvent{}, relay: true},
+	{route: "POST /api/devices/{name}/reset", area: inFleet, says: "Hard reset the Mac. With prove it is a Proving reset on the port named.", query: []string{"prove"}, gives: plainText},
+	{route: "POST /api/devices/{name}/window", area: inFleet, says: "Change the weekly schedule of a Volunteer Mac's Availability window.", takes: api.WindowChange{}, gives: (*api.WindowWanted)(nil)},
+	{route: "POST /api/devices/{name}/counted", area: inFleet, says: "Mark a Volunteer's Mac Counted, or take the mark away.", takes: api.CountedRequest{}, gives: DeviceView{}},
+	{route: "POST /api/devices/{name}/end-enrollment", area: inFleet, says: "End the Mac's enrollment.", gives: plainText},
+	{route: "GET /api/devices/{name}/macos", area: inFleet, says: "The Mac's macOS side.", gives: api.MacOSSide{}, relay: true},
+	{route: "GET /api/devices/{name}/macos-runs", area: inFleet, says: "The Mac's macOS run.", gives: &api.MacOSRun{}, relay: true},
+	{route: "POST /api/devices/{name}/macos/at-mac", area: inFleet, says: "Say one is at the Mac for its macOS run: its Volunteer or a Maintainer.", gives: &api.MacOSRun{}},
+
+	{route: "POST /api/jobs", area: inJobs, says: "Queue a job.", takes: api.JobSpec{}, gives: &api.Job{}},
+	{route: "GET /api/jobs", area: inJobs, says: "The latest jobs the viewer sees, of one Mac or of all.", query: []string{"device", "limit"}, gives: []*api.Job{}, relay: true},
+	{route: "GET /api/jobs/{id}", area: inJobs, says: "One job.", gives: &api.Job{}, relay: true},
+	{route: "GET /api/jobs/{id}/files/{name...}", area: inJobs, says: "One of a job's files.", gives: media("*/*"), relay: true},
+	{route: "POST /api/jobs/{id}/cancel", area: inJobs, says: "Cancel a job.", gives: plainText},
+	{route: "POST /api/jobs/{id}/retry", area: inJobs, says: "Queue a job again.", query: []string{"holder"}, gives: &api.Job{}},
+	{route: "POST /api/jobs/{id}/publish", area: inJobs, says: "Publish a job's report.", gives: publishedReport{}},
+
+	{route: "GET /api/v1/reports.json", area: inReports, says: "Every Published report exactly as uploaded, with its link and upload time.", query: reports.ListKeys, gives: anyJSON},
+	{route: "GET /api/v1/matrix.json", area: inReports, says: "The compatibility matrix, with each cell's agreement per machine, grouped by build, Release or model.", query: append([]string{"group"}, reports.FilterKeys...), gives: anyJSON},
+	{route: "GET /api/v1/aurora.json", area: inReports, says: "The Aurora feature-support table per chip generation, from Verified runs.", gives: anyJSON},
+
+	{route: "GET /api/v1/performance.json", area: inPerformance, says: "Omarchy against macOS on the same Macs, per Configuration, for one Benchmark set and Release.", query: []string{"set", "release", "volunteers"}, gives: anyJSON},
+	{route: "POST /api/compares/{id}/done", area: inPerformance, says: "Say the hands-on part of a Compare is done.", gives: compareHandsDone{}},
+	{route: "POST /api/compares/{id}/publish", area: inPerformance, says: "Publish a Compare.", gives: &api.Job{}},
+
+	{route: "GET /api/builds", area: inReleases, says: "The latest builds.", query: []string{"limit"}, gives: []*api.Build{}, relay: true},
+	{route: "GET /api/builds/{id}", area: inReleases, says: "One build.", gives: &api.Build{}, relay: true},
+	{route: "GET /api/builds/{id}/log", area: inReleases, says: "A build's log, from an offset on.", query: []string{"offset"}, gives: plainText, relay: true},
+	{route: "GET /api/builds/{id}/files/{name}", area: inReleases, says: "One of the files a build made.", gives: media("*/*"), relay: true},
+	{route: "POST /api/builds/{id}/cancel", area: inReleases, says: "Cancel a build.", gives: plainText},
+	{route: "GET /api/sets", area: inReleases, says: "The package sets.", gives: []api.PackageSet{}, relay: true},
+	{route: "GET /api/sets/{name}", area: inReleases, says: "One package set.", gives: &api.PackageSet{}, relay: true},
+	{route: "GET /api/installed", area: inReleases, says: "The Releases, each with its verdict.", gives: []api.Release{}, relay: true},
+	{route: "POST /api/installed/{release}/verdict", area: inReleases, says: "Give a Release its verdict, change it or revoke it.", takes: api.VerdictRequest{}, gives: api.ReleaseAnswer{}},
+	{route: "POST /api/installed/{release}/promote", area: inReleases, says: "Promote a Release from its Installed run on a Mac.", takes: promoteReq{}, gives: map[string]any{}},
+
+	{route: "GET /api/stream", area: inLive, says: "The live stream of what changes on the Macs, jobs and builds the viewer sees. The web relays it at /live.", query: []string{"device"}, gives: media("text/event-stream")},
+	{route: "POST /api/devices/{name}/screenshot", area: inLive, says: "Capture the Mac's screen now.", gives: api.ScreenResult{}},
+	{route: "GET /api/devices/{name}/screens", area: inLive, says: "The Mac's kept screens, the latest first.", gives: []screenFile{}, relay: true},
+	{route: "GET /api/devices/{name}/screens/{file}", area: inLive, says: "One kept screen; latest is the newest.", gives: media("image/jpeg"), relay: true},
+	{route: "GET /api/devices/{name}/logs", area: inLive, says: "The Mac's journal or kernel log, read from the Mac now.", query: []string{"source", "lines", "unit"}, gives: plainText, relay: true},
 }
 
 // routes is every API route and who may reach it (see reach).
@@ -1808,12 +1874,15 @@ func (s *Server) devOr404(w http.ResponseWriter, r *http.Request) *dev {
 	return v
 }
 
+// deviceWithEvents is one Mac as GET /api/devices/{name} answers.
+type deviceWithEvents struct {
+	DeviceView
+	Events []api.KernelEvent `json:"recent_events"`
+}
+
 func (s *Server) hDevice(w http.ResponseWriter, r *http.Request) {
 	if v := s.devOr404(w, r); v != nil {
-		writeJSON(w, struct {
-			DeviceView
-			Events []api.KernelEvent `json:"recent_events"`
-		}{s.viewFor(callerOf(r), v), v.eventsSince(s.now().Add(-24 * time.Hour))})
+		writeJSON(w, deviceWithEvents{s.viewFor(callerOf(r), v), v.eventsSince(s.now().Add(-24 * time.Hour))})
 	}
 }
 
@@ -2615,6 +2684,11 @@ func (s *Server) hWait(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// publishedReport is where a job's report was published.
+type publishedReport struct {
+	ReportURL string `json:"report_url"`
+}
+
 // hPublish publishes a finished job's omarchy-m-test report by hand: a
 // Maintainer any job's, an M team member their own job's.
 func (s *Server) hPublish(w http.ResponseWriter, r *http.Request) {
@@ -2637,7 +2711,7 @@ func (s *Server) hPublish(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 409, "not published: %v", err)
 		return
 	}
-	writeJSON(w, map[string]string{"report_url": url})
+	writeJSON(w, publishedReport{url})
 }
 
 func (s *Server) hCancel(w http.ResponseWriter, r *http.Request) {

@@ -792,12 +792,18 @@ func (s *Server) mayHands(p Person, j *api.Job) bool {
 	return d.VolunteerID != 0 && d.VolunteerID == p.AccountID && j.DeviceID == d.ID
 }
 
+// compareHandsDone is the answer to saying a Compare's hands-on part is done.
+type compareHandsDone struct {
+	Hands string `json:"hands"`
+	Job   string `json:"job"`
+}
+
 func (s *Server) hCompareDone(w http.ResponseWriter, r *http.Request) {
 	if err := s.compareDone(r.PathValue("id"), leaser(r)); err != nil {
 		httpErr(w, statusOf(err), "%v", err)
 		return
 	}
-	writeJSON(w, map[string]string{"job": r.PathValue("id"), "hands": "done"})
+	writeJSON(w, compareHandsDone{Hands: "done", Job: r.PathValue("id")})
 }
 
 // handsWaiting is the Compare on v waiting for a person now, or "".
