@@ -246,7 +246,7 @@ func TestALabRunsReportPassesTheSameChecksInsideLabd(t *testing.T) {
 	root := filepath.Join("..", "..")
 	filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			if d != nil && d.IsDir() && (d.Name() == "site" || d.Name() == ".git" || d.Name() == "node_modules") {
+			if d != nil && d.IsDir() && (d.Name() == ".git" || d.Name() == "node_modules") {
 				return filepath.SkipDir
 			}
 			return nil

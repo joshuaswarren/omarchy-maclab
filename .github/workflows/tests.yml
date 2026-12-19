@@ -23,7 +23,7 @@ jobs:
     outputs:
       go: ${{ steps.changes.outputs.go }}
       scripts: ${{ steps.changes.outputs.scripts }}
-      site: ${{ steps.changes.outputs.site }}
+      import: ${{ steps.changes.outputs.import }}
       cli: ${{ steps.changes.outputs.cli }}
     steps:
       - uses: actions/checkout@v5
@@ -247,96 +247,46 @@ jobs:
       - name: Golden reports validate
         run: check-jsonschema --schemafile schema/report-v1.schema.json schema/golden/*.json schema/golden/signed/*.json schema/golden/benchmarks/*.json
 
-  site:
-    name: Rails reference
-    # Runs until the Go port passes its acceptance corpus and site/ is deleted.
-    # Newer images only get the latest Ruby patch from setup-ruby, not site/.ruby-version's.
+  import:
+    # The import of the old site's reports reads a Postgres. Its other tests
+    # answer the reader themselves, from the corpus; this one fills a real
+    # Postgres with the committed SQL and has the reader read that.
+    name: The import against a real Postgres
     needs: changes
-    if: needs.changes.outputs.site == 'true'
-    runs-on: ubuntu-24.04
+    if: needs.changes.outputs.import == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     services:
       postgres:
         image: postgres:17
         env:
           POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: old_site
         ports: ["5432:5432"]
         options: >-
           --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
-    env:
-      RAILS_ENV: test
-      PGHOST: localhost
-      PGPORT: 5432
-      PGUSER: postgres
-      PGPASSWORD: postgres
-    defaults:
-      run:
-        working-directory: site
     steps:
       - uses: actions/checkout@v5
-      - uses: ruby/setup-ruby@v1
-        with:
-          working-directory: site
-          bundler-cache: true
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - name: The port writes the corpus of reports both will judge
-        working-directory: .
-        env:
-          REPORT_PARITY_DIR: ${{ runner.temp }}/report-parity
-        run: go test -count=1 -run TestVerdictsAreTheOldSites ./internal/reports
-      - name: The port writes the seeded corpus both will count and render
-        working-directory: .
-        env:
-          PAGE_PARITY_DIR: ${{ runner.temp }}/page-parity
-        run: go test -count=1 -run TestTheCountsAreTheOldSites ./internal/reports
-      - run: bin/rails db:test:prepare
-      - run: bin/rails test
-        env:
-          REPORT_PARITY_DIR: ${{ runner.temp }}/report-parity
-          PAGE_PARITY_DIR: ${{ runner.temp }}/page-parity
-      - name: The port and the site judge that corpus alike
-        working-directory: .
-        env:
-          REPORT_PARITY_VERDICTS: ${{ runner.temp }}/report-parity/rails-verdicts.jsonl
-        run: go test -count=1 -run TestVerdictsAreTheOldSites ./internal/reports
-      - name: The port and the site count that corpus alike
-        working-directory: .
-        env:
-          PAGE_PARITY_AGGREGATION: ${{ runner.temp }}/page-parity/rails-aggregation.json
-        run: go test -count=1 -run TestTheCountsAreTheOldSites ./internal/reports
-      - name: The port's pages pin the elements the site's pages pin, and its exports are the site's
-        working-directory: .
-        env:
-          PAGE_PARITY_DIR: ${{ runner.temp }}/page-parity
-        run: go test -count=1 -run 'TestThePagesPinWhatTheOldSitesPin|TestTheExportsAreTheOldSites' ./internal/server
-      # The import of the old site's reports, against the tables Rails made and
-      # then against the committed SQL, which takes over when site/ is deleted.
-      - name: The import reads the three tables from the Postgres Rails made
-        working-directory: .
-        env:
-          LAB_TEST_POSTGRES: postgres://postgres:postgres@localhost:5432/omarchy_m_testing_test?sslmode=disable
-          LAB_TEST_POSTGRES_SCHEMA: rails
-        run: go test -count=1 -run TestTheReaderReadsARealPostgres ./internal/oldsite/pg
+      # The test is skipped when no Postgres is named, and a skip passes: the
+      # step asks for the line that says the test ran. What go test says goes
+      # through a pipe, which fails when go test does only under pipefail.
       - name: The import reads the three tables the committed SQL makes
-        working-directory: .
         env:
-          LAB_TEST_POSTGRES: postgres://postgres:postgres@localhost:5432/omarchy_m_testing_test?sslmode=disable
-        run: go test -count=1 -run TestTheReaderReadsARealPostgres ./internal/oldsite/pg
-      # The one verdict on the port: green here, and site/ and this job's Rails
-      # steps can be deleted. It runs every part again, in one go.
-      - name: The parity gate
-        working-directory: .
-        env:
-          LAB_TEST_POSTGRES: postgres://postgres:postgres@localhost:5432/omarchy_m_testing_test?sslmode=disable
-        run: scripts/parity-gate
+          LAB_TEST_POSTGRES: postgres://postgres:postgres@localhost:5432/old_site?sslmode=disable
+        run: |
+          set -o pipefail
+          go test -count=1 -v -run '^TestTheReaderReadsARealPostgres$' ./internal/oldsite/pg | tee "$RUNNER_TEMP/import.log"
+          grep -q '^--- PASS: TestTheReaderReadsARealPostgres ' "$RUNNER_TEMP/import.log"
 
   result:
     # The one required check: green when every job that ran passed. A job a
     # pull request did not need is skipped, and a skip passes.
     name: CI result
     if: always()
-    needs: [changes, go-linux, go-macos, lab-wire, go-scripts, tools, spec, cli, gpu-native, installer, catalogue, schema, site]
+    needs: [changes, go-linux, go-macos, lab-wire, go-scripts, tools, spec, cli, gpu-native, installer, catalogue, schema, import]
     runs-on: ubuntu-latest
     steps:
       - env:

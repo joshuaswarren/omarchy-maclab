@@ -19,14 +19,13 @@ import (
 	"time"
 )
 
-// The seeded corpus (site/db/preview_seeds.rb's reports, at fixed times) and
-// what the public pages count from it, compared with what the old site's own
-// models count: testdata/rails-aggregation.json, as
-// site/test/support/aggregation_dump.rb writes it. With PAGE_PARITY_DIR set,
-// the corpus and this port's counts are written there, for
-// site/test/integration/page_parity_test.rb to read; with
-// PAGE_PARITY_AGGREGATION set, the counts compared with are that file's,
-// which is how CI holds the two side by side.
+// The seeded corpus (the reports of the old site's preview seeds, at fixed
+// times) and what the public pages count from it, compared with what the old
+// site's own models counted: testdata/rails-aggregation.json.gz, as the
+// Rails site's own test wrote it while it was in the repository. With
+// PAGE_PARITY_DIR set, the corpus and this port's counts are written there;
+// with PAGE_PARITY_AGGREGATION set, the counts compared with are that
+// file's.
 
 const railsAggregation = "testdata/rails-aggregation.json.gz"
 

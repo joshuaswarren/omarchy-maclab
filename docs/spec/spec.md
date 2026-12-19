@@ -669,7 +669,6 @@ Unchanged: the running agent, and `window`, `pause`, `open`, `notify`, `access`,
 | `deploy/` | what is installed on the mini: LaunchDaemon files, the tunnel's route file, the pin for `container` (the Homebrew tools carry none: decision S10) |
 | `scripts/` | `mini/` (set-up, Deploy, Maintenance run, backup, Restore drill), `cloud/`, `cutover/`, `boot-test/`, `workflow/` |
 | `docs/` | `adr/`, `acceptance/`, `spec/`, the guides, `history/` |
-| `site/` | the Rails reference, deleted when the port passes its acceptance corpus |
 | `GLOSSARY.md` | replaces maclab's `CONTEXT.md` |
 
 - Docker goes: `Dockerfile`, `.dockerignore`, `image.yml`, `publish.yml`, `deploy/k8s/` and `deploy/labd.service` are deleted; the smoke checks are rewritten against the plain `labd` binary.

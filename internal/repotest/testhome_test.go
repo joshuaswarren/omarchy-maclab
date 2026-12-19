@@ -40,7 +40,7 @@ func goPackages(t *testing.T) map[string]*goPackage {
 		rel, _ := filepath.Rel(top, path)
 		if d.IsDir() {
 			switch {
-			case rel == "site", rel == "cli", d.Name() == "testdata", d.Name() == "node_modules", strings.HasPrefix(d.Name(), ".") && rel != ".":
+			case rel == "cli", d.Name() == "testdata", d.Name() == "node_modules", strings.HasPrefix(d.Name(), ".") && rel != ".":
 				return filepath.SkipDir
 			}
 			return nil
