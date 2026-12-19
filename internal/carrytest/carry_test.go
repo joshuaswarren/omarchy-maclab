@@ -24,6 +24,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	_ "modernc.org/sqlite"
 
@@ -69,6 +70,10 @@ func repo(t *testing.T) string {
 		dir = parent
 	}
 }
+
+// callersLog is a day of the lab's caller log that labd still keeps: it
+// deletes a day's file 30 days on. Yesterday's, which no labd writes to.
+var callersLog = "callers/" + time.Now().UTC().AddDate(0, 0, -1).Format("2006-01-02") + ".log"
 
 var (
 	labdOnce sync.Once
@@ -346,7 +351,7 @@ func newMini(t *testing.T, shape oldlabtest.Shape) *mini {
 		t.Fatal(err)
 	}
 	cancel()
-	write(t, m.path("var/lab/data/callers/2026-11-19.log"), "a caller of Preview\n", 0o600)
+	write(t, m.path("var/lab/data/"+callersLog), "a caller of Preview\n", 0o600)
 	write(t, m.state+"/loaded."+labdLabel, "", 0o644)
 	write(t, m.state+"/loaded."+litestreamLabel, "", 0o644)
 
@@ -561,7 +566,7 @@ func TestTheOldLabsDataGoesFromItsHostToTheMini(t *testing.T) {
 	}
 	// The lab's own reports and caller log moved over; the rest is kept.
 	kept := m.path("var/lab/data.before-old-lab")
-	if now["reports.db"] != mine["data/reports.db"] || now["callers/2026-11-19.log"] != mine["data/callers/2026-11-19.log"] {
+	if now["reports.db"] != mine["data/reports.db"] || now[callersLog] != mine["data/"+callersLog] {
 		t.Error("the lab's reports.db and caller log did not move into the new directory")
 	}
 	if got := everyFile(t, kept); got["labd.db"] != mine["data/labd.db"] || got["reports.db"] != "" {
