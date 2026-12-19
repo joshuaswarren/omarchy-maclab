@@ -2,7 +2,7 @@ openapi: "3.1.0"
 info:
   title: "labd, as the lab's web calls it"
   version: "1"
-  description: "Every route of labd that the lab's web calls, with what it takes and what it answers. It is written from labd and held to it by a test: change labd, then write this file again with `go test ./internal/server -run TestTheContract -update`. Each route says which kinds of viewer may call it (x-lab-viewers), with which credential (x-lab-credential), and whether the web's read relay passes it on for a browser (x-lab-relay). x-lab-pages is every page route labd serves today, each with what takes its place."
+  description: "Every route of labd that the lab's web calls, with what it takes and what it answers. It is written from labd and held to it by a test: change labd, then write this file again with `go test ./internal/server -run TestTheContract -update`. Each route says which kinds of viewer may call it (x-lab-viewers), with which credential (x-lab-credential), and whether the web's read relay passes it on for a browser (x-lab-relay). The shapes are those of labd's Go types: in a body, a required member is one that `lab` always sends, and labd reads a missing one as empty. x-lab-pages is every page route labd serves today, each with what takes its place."
 x-lab-viewers: ["Signed out", "Signed in, no role", "External volunteer", "M team member", Maintainer, Admin]
 x-lab-credentials:
   none: "No credential: anyone may call."

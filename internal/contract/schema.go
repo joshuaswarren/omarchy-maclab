@@ -92,8 +92,8 @@ func (s *Shapes) of(t reflect.Type) (shape *Node, null bool, err error) {
 		shape, err = s.name(t)
 		return shape, false, err
 	case reflect.Slice, reflect.Array:
-		if t.Elem().Kind() == reflect.Uint8 {
-			return Map("type", "string", "contentEncoding", "base64"), t.Kind() == reflect.Slice, nil
+		if t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8 {
+			return Map("type", "string", "contentEncoding", "base64"), true, nil
 		}
 		items, err := s.inside(t.Elem())
 		return Map("type", "array", "items", items), t.Kind() == reflect.Slice, err
@@ -186,11 +186,12 @@ func (s *Shapes) members(t reflect.Type, members *Node, required *[]string, hidd
 		f := t.Field(i)
 		name, embedded := written(f)
 		if embedded {
-			inner := f.Type
+			inner, always := f.Type, required
 			if inner.Kind() == reflect.Pointer {
-				inner = inner.Elem()
+				// A nil pointer writes none of the struct's members.
+				inner, always = inner.Elem(), new([]string)
 			}
-			if err := s.members(inner, members, required, own); err != nil {
+			if err := s.members(inner, members, always, own); err != nil {
 				return err
 			}
 			continue

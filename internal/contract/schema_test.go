@@ -169,6 +169,36 @@ additionalProperties: false
 `)
 }
 
+// A struct embedded by pointer may be nil, so none of its members is
+// always written; and only a slice of bytes is written as base64.
+func TestAnEmbeddedPointerAndAnArrayOfBytes(t *testing.T) {
+	var shapes Shapes
+	same(t, "the struct", shapeOf(t, &shapes, struct {
+		*inner
+		Sum [2]byte `json:"sum"`
+	}{}), `type: object
+properties:
+  id:
+    type: string
+  kind:
+    type: string
+  sum:
+    type: array
+    items:
+      type: integer
+required:
+  - sum
+additionalProperties: false
+`)
+	written, err := json.Marshal(struct {
+		*inner
+		Sum [2]byte `json:"sum"`
+	}{})
+	if err != nil || string(written) != `{"sum":[0,0]}` {
+		t.Errorf("encoding/json writes it as %s: %v", written, err)
+	}
+}
+
 // An answer that is a nil pointer, slice or map may be null; one that is
 // not nil never is.
 func TestAnAnswerMayBeNullOnlyWhenItsValueIsNil(t *testing.T) {
