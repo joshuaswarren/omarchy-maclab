@@ -21,7 +21,8 @@ import (
 // The table of who may act on a Mac: each act of ADR 0008's lists, asked
 // through labd's routes by every kind of caller, on a free Mac, under the
 // caller's own Lease and under another person's. testdata/who-may-act.txt
-// holds every answer, one line each.
+// holds every answer, one line each. Three of the lab's own actors need a
+// Mac that answers, and are asked in lab_itself_test.go.
 
 const (
 	wmVera   = 8103 // another Volunteer
@@ -274,6 +275,29 @@ var wmActs = []wmAct{
 		c.v.d.LastSeen, c.v.d.Performance = c.l.s.now(), true
 		return c.plain(orStr(c.v.perfIdleLocked(0), "claims the Mac"))
 	}},
+	{name: "the first baseline", lab: func(c *wmCell) string {
+		// A Mac as it joins: no Known-good kernel yet, its first baseline
+		// owed. Such a Mac takes no Lease, so the Lease here is an older one.
+		c.v.mu.Lock()
+		c.v.d.KnownGood, c.v.d.FirstBaseline = "", &api.FirstBaseline{}
+		c.v.mu.Unlock()
+		c.l.s.queueFirstBaseline(c.v)
+		c.v.mu.Lock()
+		defer c.v.mu.Unlock()
+		switch {
+		case c.v.d.FirstBaseline.Job != "":
+			return "queued"
+		case c.v.firstBaselineLastErr != "":
+			return c.plain("not queued: " + c.v.firstBaselineLastErr)
+		}
+		return "the lab queues none"
+	}},
+	{name: "a macOS run", lab: func(c *wmCell) string {
+		if _, err := c.l.s.submitMacOSRun(c.v, &api.MacOSRun{ID: "run-1", Mac: c.mac}); err != nil {
+			return c.plain("not queued: " + err.Error())
+		}
+		return "queued"
+	}},
 
 	// What needs no Lease.
 	wmAPI("a Lease", "POST", "/api/devices/{mac}/lease", func(c *wmCell) any {
@@ -305,6 +329,8 @@ var wmActs = []wmAct{
 		// A source off the lab's list: labd answers who may ask, and fetches nothing.
 		return api.BuildRequest{Source: "https://gitlab.com/o/r", Device: c.mac}
 	}),
+	{name: "a Hard reset of a Mac in Needs hands", mac: func(d *api.Device) { d.State = api.StateNeedsHands },
+		ask: func(c *wmCell) string { return c.api("POST", "/api/devices/{mac}/reset", nil) }},
 	wmAPI("the at-the-Mac macOS run", "POST", "/api/devices/{mac}/macos/at-mac", nil),
 	wmAPI("the Mac's Availability window", "POST", "/api/devices/{mac}/window", func(*wmCell) any { return api.WindowChange{Resume: true} }),
 	wmAPI("a change to the Mac's record", "PATCH", "/api/devices/{mac}", func(*wmCell) any { label := "bench"; return api.DevicePatch{Label: &label} }),
