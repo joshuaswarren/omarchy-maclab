@@ -48,7 +48,7 @@ def _benchmark(ctx: Context) -> dict:
     return {
         **_result("pass", evidence),
         "score": {
-            "value": round(float(rate), 4),
+            "value": int(float(rate) + 0.5),
             "unit": "tok/s",
             "tool": "omarchy-mlx-maclab-smoke",
             "suite": SUITE,

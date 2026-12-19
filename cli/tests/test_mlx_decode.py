@@ -37,7 +37,7 @@ class MlxDecodeBenchmarkTest(unittest.TestCase):
     def test_clean_run_scores_tok_per_second(self):
         found = self.bench({"returncode": 0, "stdout": SMOKE_OUT})
         self.assertEqual(found["status"], "pass")
-        self.assertEqual(found["score"], {"value": 2.5, "unit": "tok/s", "tool": "omarchy-mlx-maclab-smoke", "suite": mlx_decode.SUITE})
+        self.assertEqual(found["score"], {"value": 3, "unit": "tok/s", "tool": "omarchy-mlx-maclab-smoke", "suite": mlx_decode.SUITE})
         self.assertEqual(errors(SCHEMA["properties"]["checks"]["items"]["properties"]["score"], found["score"]), [])
 
     def test_not_installed_skips(self):
