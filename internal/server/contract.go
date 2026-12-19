@@ -53,7 +53,4 @@ type webRoute struct {
 	// call, either elsewhere.
 	with  credential
 	relay bool // a GET the web's read relay passes on for a browser
-	// refuses is a kind of viewer the route's reach lets in and its handler
-	// never does.
-	refuses string
 }

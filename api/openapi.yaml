@@ -186,58 +186,6 @@ paths:
                   $ref: "#/components/schemas/LeaseEvent"
         default:
           $ref: "#/components/responses/Refusal"
-  /api/devices/{name}/audit:
-    get:
-      tags: [fleet]
-      summary: "The Mac's Audit log, for Maintainers and the Mac's Volunteer."
-      x-lab-viewers: ["External volunteer", Maintainer, Admin]
-      x-lab-credential: either
-      x-lab-relay: true
-      parameters:
-        - name: name
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        "200":
-          description: "The answer."
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/AuditEntry"
-        default:
-          $ref: "#/components/responses/Refusal"
-  /api/devices/{name}/execs:
-    get:
-      tags: [fleet]
-      summary: "The Mac's Exec record, the latest first."
-      x-lab-viewers: ["External volunteer", "M team member", Maintainer, Admin]
-      x-lab-credential: either
-      x-lab-relay: true
-      parameters:
-        - name: name
-          in: path
-          required: true
-          schema:
-            type: string
-        - name: limit
-          in: query
-          schema:
-            type: string
-      responses:
-        "200":
-          description: "The answer."
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/ExecEvent"
-        default:
-          $ref: "#/components/responses/Refusal"
   /api/devices/{name}/reset:
     post:
       tags: [fleet]
@@ -360,28 +308,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MacOSSide"
-        default:
-          $ref: "#/components/responses/Refusal"
-  /api/devices/{name}/macos-runs:
-    get:
-      tags: [fleet]
-      summary: "The Mac's macOS run."
-      x-lab-viewers: [Maintainer, Admin]
-      x-lab-credential: either
-      x-lab-relay: true
-      parameters:
-        - name: name
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        "200":
-          description: "The answer."
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/MacOSRun"
         default:
           $ref: "#/components/responses/Refusal"
   /api/devices/{name}/macos/at-mac:
@@ -1199,30 +1125,6 @@ components:
         - outcome
         - at
       additionalProperties: false
-    AuditEntry:
-      type: object
-      properties:
-        time:
-          type: string
-          format: date-time
-        maintainer:
-          type: string
-        volunteer_login:
-          type: string
-        job:
-          type: string
-        account_id:
-          type: integer
-        action:
-          type: string
-        refused:
-          type: string
-        end:
-          type: integer
-      required:
-        - time
-        - action
-      additionalProperties: false
     BenchResult:
       type: object
       properties:
@@ -2005,35 +1907,6 @@ components:
         - queued
         - screen_at
         - recent_events
-      additionalProperties: false
-    ExecEvent:
-      type: object
-      properties:
-        time:
-          type: string
-          format: date-time
-        mac:
-          type: string
-        account_id:
-          type: integer
-        handle:
-          type: string
-        command:
-          type: string
-        state:
-          type: string
-        exit_code:
-          type: integer
-        seconds:
-          type: number
-        why:
-          type: string
-      required:
-        - time
-        - mac
-        - handle
-        - command
-        - state
       additionalProperties: false
     Facts:
       type: object
@@ -3528,8 +3401,7 @@ x-lab-pages:
     access: SignedIn
     json:
       - "GET /api/devices/{name}"
-      - "GET /api/devices/{name}/leases"
-      - "GET /api/devices/{name}/audit"
+      - "GET /api/devices/{name}/macos"
       - "GET /api/jobs"
     tickets: [139]
     page: ""
@@ -3596,14 +3468,10 @@ x-lab-pages:
     json:
       - "GET /api/devices/{name}"
       - "GET /api/devices/{name}/leases"
-      - "GET /api/devices/{name}/audit"
-      - "GET /api/devices/{name}/execs"
       - "GET /api/devices/{name}/screens"
       - "GET /api/devices/{name}/screens/{file}"
       - "GET /api/devices/{name}/logs"
       - "POST /api/devices/{name}/screenshot"
-      - "GET /api/devices/{name}/macos"
-      - "GET /api/devices/{name}/macos-runs"
       - "GET /api/jobs"
       - "GET /api/stream"
     tickets: [135, 174]

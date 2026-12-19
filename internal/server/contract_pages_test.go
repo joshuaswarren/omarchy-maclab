@@ -79,7 +79,7 @@ var pagesToday = []pageToday{
 
 	// A Volunteer's own Mac.
 	{route: "GET /my-macs", calls: []string{"GET /api/devices"}, tickets: []int{139}},
-	{route: "GET /my-macs/{name}", calls: []string{"GET /api/devices/{name}", "GET /api/devices/{name}/leases", "GET /api/devices/{name}/audit", "GET /api/jobs"}, tickets: []int{139}},
+	{route: "GET /my-macs/{name}", calls: []string{"GET /api/devices/{name}", "GET /api/devices/{name}/macos", "GET /api/jobs"}, tickets: []int{139}},
 	{route: "POST /my-macs/{name}/window", calls: []string{"POST /api/devices/{name}/window"}, tickets: []int{139}},
 	browserOnly("POST /my-macs/{name}/pause", 139),
 	browserOnly("POST /my-macs/{name}/resume", 139),
@@ -93,7 +93,7 @@ var pagesToday = []pageToday{
 
 	// The fleet.
 	{route: "GET /macs", calls: []string{"GET /api/devices"}, tickets: []int{140}},
-	{route: "GET /macs/{name}", calls: []string{"GET /api/devices/{name}", "GET /api/devices/{name}/leases", "GET /api/devices/{name}/audit", "GET /api/devices/{name}/execs", "GET /api/devices/{name}/screens", "GET /api/devices/{name}/screens/{file}", "GET /api/devices/{name}/logs", "POST /api/devices/{name}/screenshot", "GET /api/devices/{name}/macos", "GET /api/devices/{name}/macos-runs", "GET /api/jobs", "GET /api/stream"}, tickets: []int{135, 174}},
+	{route: "GET /macs/{name}", calls: []string{"GET /api/devices/{name}", "GET /api/devices/{name}/leases", "GET /api/devices/{name}/screens", "GET /api/devices/{name}/screens/{file}", "GET /api/devices/{name}/logs", "POST /api/devices/{name}/screenshot", "GET /api/jobs", "GET /api/stream"}, tickets: []int{135, 174}},
 	{route: "POST /macs/{name}/lease", calls: []string{"POST /api/devices/{name}/lease"}},
 	{route: "POST /macs/{name}/renew", calls: []string{"POST /api/devices/{name}/lease"}},
 	{route: "POST /macs/{name}/release", calls: []string{"DELETE /api/devices/{name}/lease"}},

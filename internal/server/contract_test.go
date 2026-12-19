@@ -231,13 +231,6 @@ func (l labdSays) operation(m webRoute, r reach, shapes *contract.Shapes, w *wri
 	if viewers == nil {
 		return nil, "", fmt.Errorf("its reach is for no viewer of the web")
 	}
-	if m.refuses != "" {
-		at := slices.Index(viewers, m.refuses)
-		if at < 0 {
-			return nil, "", fmt.Errorf("it refuses %q, which its reach does not let in", m.refuses)
-		}
-		viewers = slices.Delete(slices.Clone(viewers), at, at+1)
-	}
 	with := m.with
 	switch {
 	case with == "" && r == anyone:
@@ -610,7 +603,7 @@ func TestTheContractsShapesAreWhatLabdAnswers(t *testing.T) {
 		}
 		answered = append(answered, m.route)
 	}
-	for _, route := range []string{"GET /api/devices", "GET /api/devices/{name}", "GET /api/devices/{name}/leases", "GET /api/devices/{name}/execs", "GET /api/devices/{name}/screens",
+	for _, route := range []string{"GET /api/devices", "GET /api/devices/{name}", "GET /api/devices/{name}/leases", "GET /api/devices/{name}/macos", "GET /api/devices/{name}/screens",
 		"GET /api/jobs", "GET /api/jobs/{id}", "GET /api/builds", "GET /api/sets", "GET /api/installed"} {
 		if !slices.Contains(answered, route) {
 			t.Errorf("%s did not answer, so its shape went unchecked", route)
