@@ -1,6 +1,6 @@
 # The old lab's data and the rehearsal import (Cutover steps 10 and 11)
 
-Owed by the Ready list's item 4 and by the spec's section 17 ("that the mini reaches Railway's Postgres at the address the owner types"). Two records belong here: what the scripts did on made-up directories while they were built, which is below, and the dated output of the owner's runs on the mini, which is not there yet.
+Owed by the Ready list's item 4 and by the spec's section 17 ("that the mini reaches Railway's Postgres at the address the owner types"). Two records belong here: what the scripts did on made-up directories while they were built, which is below, and the dated output of the owner's runs on the mini, which is not in the repository: what stands in for it is at the end.
 
 What the owner's runs must show: the old lab's counts before and after the upgrade, equal (2 records, 253 jobs and 90 builds when the spec was written); `m1pro` and `m1pro2` Retired, the Lease ended, the out-of-band entries cleared; the old directory on `omarchy-gpu` as it was after the copy; the dump written on the mini by the import command from the address typed at its prompt; the three checks passed. Counts only: no report, no handle, no key.
 
@@ -66,4 +66,11 @@ The 228 jobs are those a person asked for: the old labd named nobody, so all are
 
 ## On the mini
 
-Not run yet: the owner's steps. The outputs of `old-lab copy`, `old-lab upgrade` and the block `rehearsal-import run` ends with go here, under the day's date.
+The owner's steps were run, and the outputs of `old-lab copy` and `old-lab upgrade` are not in the repository. The blocks `rehearsal-import run` ended with are `2026-11-19-rehearsal-import.md` and, for the day's import, `2026-11-21-day-import.md`.
+
+What the lab's `labd.db` held on 2026-12-19, read on the mini with SELECT statements only. Counts and times (Brisbane), no name:
+
+- 253 jobs created from 2026-10-10 to 2026-10-15 and 90 builds from 2026-10-10 to 2026-10-14, all older than the lab's own first job (2026-11-16 12:35): the old lab's counts.
+- Two Mac records Retired at the import, on 2026-11-16 at 10:18:37, each with its line in the Mac's record. Neither keeps a Lease or an out-of-band entry, and one Lease was ended in that same second.
+
+No record shows the old directory on `omarchy-gpu` as it was after the copy.

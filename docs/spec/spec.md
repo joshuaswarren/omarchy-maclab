@@ -1011,24 +1011,26 @@ Ready waits for both Macs. **Accepted** in Preview means: checked in, baseline p
 
 ### The day
 
-| # | Step | Who | Must be true first |
-|---|---|---|---|
-| 18 | The Front door's thirteen tests are run again | scripts | Ready |
-| 19 | `omarchy-m-testing.org`'s DNS moves to Cloudflare: the zone is added to the same account with the same records, still pointing at Railway, and the nameservers are changed at Porkbun. DNSSEC is turned on once it is active | owner | step 18 green. The Alias rehearsal needs this name still on Porkbun's nameservers, so it has run before this step |
-| 20 | **Freeze.** Railway is disconnected from the old repository and the `site` service is stopped. `Postgres` stays up | owner | Cloudflare shows the old zone active and its certificate issued |
-| 21 | Final dump: the import command reads Railway's Postgres, its address and the rehearsal's CA file typed at prompts, and writes the three tables to a file on the mini (decision S9) | owner | step 20 |
-| 22 | The import fills an emptied `reports.db`. Its three acceptance checks pass and the row counts match the dump. Reports are spot-checked signed in | scripts, owner looks | step 21 |
-| 23 | The OAuth app is renamed and its callback moved to the Lab address; its client secret goes into the mini's secrets; the lab switches from the development app to it | owner | step 22 |
-| 24 | The owner signs in and marks the 14 M team members on People | owner | step 23 |
-| 24a | `/terms` is live with the terms of section 14 and the footer links to it; the lab has no privacy page and no mail address (ADR 0006) ("Terms and privacy") | owner, scripts | before step 25 |
-| 25 | **The lab opens. Point of no return.** In one step: uploads and Mac sign-in accepted; the Preview banner and `noindex` off; the edge cache purged once; a "omarchy-m-testing.org is now here" banner on the home page; the old name's 308 rule on, apex and `www`; 0.2.0 published in the new repository (the owner's approval of the tag); from this step the install lines serve the latest Lab release (decision S4). The lab is Live | scripts, owner starts | step 24; the owner says go |
-| 26 | The owner attaches 0.2.0's three files as the old repository's last release | owner | step 25 |
-| 27 | One line in the M team's Signal group: "omarchy-m-testing.org moved to lab.omarchy-mac.org today. Old links still work. Update omarchy-m-test when it asks." | owner | step 25 |
-| 28 | The Confirmed checklist. The owner writes the dated line | owner | step 25; no copy of the lab's data kept longer than 6 months ("Terms and privacy") |
-| 29 | The Railway project is deleted. The dump on the mini is deleted | owner | Confirmed |
-| 30 | The old repository gets the MIT `LICENSE` and a README line and description pointing at the new repository and site; its `RELEASE_SIGNING_KEY` secret is deleted; it is archived | owner | Confirmed, step 26 |
-| 31 | On the M4 Pro, the owner removes the `oobd` and `lab-builder` LaunchDaemons and deletes the standing Cloudflare token from the Keychain; the copy in Bitwarden stays, for emergencies (decision S2). In the same sitting the Porkbun `full` key is swapped for one without `purchase`, limited to this domain, and the dead `CLOUDFLARE_KEY` line is dropped (decision S6). The Cloudflare token kept in Bitwarden gets no expiry (decision S8) | owner only | Confirmed |
-| 32 | The three members with Macs in Chris's lab are asked directly; then the M team post; then the public notice on "Lend a Mac", and the people outside the team are asked | owner | Confirmed; the Lab group and the Configurations in place |
+The day ran from 2026-11-20 to 2026-11-21. Done is when the owner's record of the day has the step, in Brisbane time; the closing record is `docs/acceptance/2026-12-19-cutover.md`.
+
+| # | Step | Who | Must be true first | Done |
+|---|---|---|---|---|
+| 18 | The Front door's thirteen tests are run again | scripts | Ready | 2026-11-20 17:12, by that day's run: the owner waived the rerun |
+| 19 | `omarchy-m-testing.org`'s DNS moves to Cloudflare: the zone is added to the same account with the same records, still pointing at Railway, and the nameservers are changed at Porkbun. DNSSEC is turned on once it is active | owner | step 18 green. The Alias rehearsal needs this name still on Porkbun's nameservers, so it has run before this step | 2026-11-20 19:43 |
+| 20 | **Freeze.** Railway is disconnected from the old repository and the `site` service is stopped. `Postgres` stays up | owner | Cloudflare shows the old zone active and its certificate issued | 2026-11-20 19:45 |
+| 21 | Final dump: the import command reads Railway's Postgres, its address and the rehearsal's CA file typed at prompts, and writes the three tables to a file on the mini (decision S9) | owner | step 20 | 2026-11-21 02:08 |
+| 22 | The import fills an emptied `reports.db`. Its three acceptance checks pass and the row counts match the dump. Reports are spot-checked signed in | scripts, owner looks | step 21 | 2026-11-21 02:34; the import and its three checks passed at 02:09 |
+| 23 | The OAuth app is renamed and its callback moved to the Lab address; its client secret goes into the mini's secrets; the lab switches from the development app to it | owner | step 22 | 2026-11-21 02:48 |
+| 24 | The owner signs in and marks the 14 M team members on People | owner | step 23 | 2026-11-21 02:49; the lab opened with 13 marked |
+| 24a | `/terms` is live with the terms of section 14 and the footer links to it; the lab has no privacy page and no mail address (ADR 0006) ("Terms and privacy") | owner, scripts | before step 25 | 2026-11-21 02:52, for the step as it stood that day: it also asked for `/privacy` and its mailbox, which ADR 0006 dropped on 2026-11-29 |
+| 25 | **The lab opens. Point of no return.** In one step: uploads and Mac sign-in accepted; the Preview banner and `noindex` off; the edge cache purged once; a "omarchy-m-testing.org is now here" banner on the home page; the old name's 308 rule on, apex and `www`; 0.2.0 published in the new repository (the owner's approval of the tag); from this step the install lines serve the latest Lab release (decision S4). The lab is Live | scripts, owner starts | step 24; the owner says go | 2026-11-21 03:04; the lab opened at 02:52 |
+| 26 | The owner attaches 0.2.0's three files as the old repository's last release | owner | step 25 | 2026-11-21 03:04 |
+| 27 | One line in the M team's Signal group: "omarchy-m-testing.org moved to lab.omarchy-mac.org today. Old links still work. Update omarchy-m-test when it asks." | owner | step 25 | 2026-11-21 07:12 |
+| 28 | The Confirmed checklist. The owner writes the dated line | owner | step 25; no copy of the lab's data kept longer than 6 months ("Terms and privacy") | 2026-11-21 07:14 |
+| 29 | The Railway project is deleted. The dump on the mini is deleted | owner | Confirmed | 2026-11-21 07:14 |
+| 30 | The old repository gets the MIT `LICENSE` and a README line and description pointing at the new repository and site; its `RELEASE_SIGNING_KEY` secret is deleted; it is archived | owner | Confirmed, step 26 | 2026-11-21 07:15 |
+| 31 | On the M4 Pro, the owner removes the `oobd` and `lab-builder` LaunchDaemons and deletes the standing Cloudflare token from the Keychain; the copy in Bitwarden stays, for emergencies (decision S2). In the same sitting the Porkbun `full` key is swapped for one without `purchase`, limited to this domain, and the dead `CLOUDFLARE_KEY` line is dropped (decision S6). The Cloudflare token kept in Bitwarden gets no expiry (decision S8) | owner only | Confirmed | 2026-11-21 07:15 |
+| 32 | The three members with Macs in Chris's lab are asked directly; then the M team post; then the public notice on "Lend a Mac", and the people outside the team are asked | owner | Confirmed; the Lab group and the Configurations in place | 2026-11-21 07:29 |
 
 The lab opens on the Release candidate that passed Ready. 0.2.0 is built from the same commit and the mini takes it at its next Deploy; no Deploy happens inside step 25. ("Repository layout and release pipeline")
 
