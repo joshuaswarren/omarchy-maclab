@@ -608,7 +608,8 @@ func (s *Server) underLock(who actor, v *dev, a act) error {
 			return notTheirs
 		}
 	default:
-		panic(fmt.Sprintf("may: no rule for %q", a.kind))
+		// An act with no rule is nobody's to do: TestEveryActHasARule.
+		return fmt.Errorf("labd has no rule for %s", a.kind)
 	}
 	return nil
 }

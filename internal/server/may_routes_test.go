@@ -320,6 +320,42 @@ func TestAMacAddingFilesToItsJobAsksMay(t *testing.T) {
 	}
 }
 
+// Every act may is asked about has a rule there: one without is refused to
+// everyone.
+func TestEveryActHasARule(t *testing.T) {
+	parsed, err := parser.ParseFile(token.NewFileSet(), "may.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var acts []string
+	ruled := map[string]bool{}
+	ast.Inspect(parsed, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.ValueSpec:
+			if kind, ok := n.Type.(*ast.Ident); ok && kind.Name == "actKind" {
+				for _, name := range n.Names {
+					acts = append(acts, name.Name)
+				}
+			}
+		case *ast.CaseClause:
+			for _, e := range n.List {
+				if name, ok := e.(*ast.Ident); ok {
+					ruled[name.Name] = true
+				}
+			}
+		}
+		return true
+	})
+	if len(acts) == 0 {
+		t.Fatal("may.go names no act")
+	}
+	for _, act := range acts {
+		if !ruled[act] {
+			t.Errorf("%s has no rule in may", act)
+		}
+	}
+}
+
 // The rules of access to a Mac are applied by may and nowhere else: a
 // handler, a page or the runner that calls one has decided for itself.
 func TestOnlyMayAppliesTheRulesOfAccessToAMac(t *testing.T) {
