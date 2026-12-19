@@ -352,6 +352,28 @@ func tree(t *testing.T, dir string) string {
 // passes again once all is mended. Things that do not hide one another are
 // broken together, each daemon in one way only, so the check runs four
 // times and not seventy.
+// Each held version is a note under the Deployed build, with what clears
+// it: a hold is the owner's to know of, and no failure.
+func TestTheCheckNotesEachHeldVersion(t *testing.T) {
+	t.Parallel()
+	w := wholeMini(t)
+	w.ok("setup", w.flags...)
+	w.running()
+	w.hold("v0.2.0", "its Deploy failed its check")
+	w.hold("v0.2.1", "a Deploy went back from it to v0.2.0-rc.1")
+
+	out := w.ok("check")
+
+	order(t, out,
+		"ok    the Deployed build is v0.2.0-rc.1",
+		"note  v0.2.0 is held since 2026-01-02T03:04:05Z: its Deploy failed its check. The mini does not take it by itself. To clear the hold: sudo "+w.path("usr/local/lab/current/scripts/mini/deploy")+" --clear-hold v0.2.0\n",
+		"note  v0.2.1 is held since 2026-01-02T03:04:05Z: a Deploy went back from it to v0.2.0-rc.1. The mini does not take it by itself. To clear the hold: sudo "+w.path("usr/local/lab/current/scripts/mini/deploy")+" --clear-hold v0.2.1\n",
+	)
+	if strings.Contains(out, "FAIL") {
+		t.Errorf("a held version failed the check:\n%s", out)
+	}
+}
+
 func TestTheCheckNamesWhatIsNotAsTheSetUpLeavesIt(t *testing.T) {
 	t.Parallel()
 	w := wholeMini(t)

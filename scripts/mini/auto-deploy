@@ -15,6 +15,11 @@
 # daemon, or from the start of a Maintenance run to the end of its second
 # half. Needs only what macOS has.
 #
+# A held version is not Deployed: one whose Deploy failed its check, or one
+# the owner went back from (scripts/mini/deploy --holds). Each run says so
+# in one line of the log, with why and what clears the hold. A newer release
+# than the held one is Deployed as usual.
+#
 #   --dry-run   ask GitHub and say what would be Deployed; Deploy nothing and
 #               keep nothing of the answer
 #
@@ -25,7 +30,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/mini/lib.sh
 . "$here/lib.sh"
 
-usage() { sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 while (( $# )); do
   case "$1" in
@@ -108,6 +113,15 @@ esac
 
 [[ -n $latest && $latest != "$runs" ]] || exit 0
 newer "$latest" "$runs" || exit 0
+held="$(held_since "$latest")"
+if [[ -n $held ]]; then
+  if (( DRY )); then
+    say "would not Deploy $latest over $runs: it is held $held"
+  else
+    log "$latest is the latest Lab release and is held $held. $runs stays. To clear the hold: $(clears_hold "$latest")"
+  fi
+  exit 0
+fi
 if (( DRY )); then
   say "would Deploy $latest over $runs"
   exit 0

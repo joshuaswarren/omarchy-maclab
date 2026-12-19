@@ -30,6 +30,8 @@
 #     root's alone and leading nowhere back into Homebrew, with the versions
 #     in them;
 #   - every formula of deploy/homebrew-formulae installed, by version;
+#   - the Deployed build, and each version held, which the mini does not
+#     take by itself (scripts/mini/deploy --holds);
 #   - container at its pin and the reset tool's checksum, and the Builder
 #     running the images of the Deployed build;
 #   - the mini on the tailnet, tagged tag:lab, the old node gone;
@@ -47,7 +49,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$here/lib.sh"
 deploy="$(cd "$here/../.." && pwd)/deploy"
 
-usage() { sed -n '2,42p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,44p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 mode="${1:-all}"
 case "$mode" in
@@ -300,6 +302,9 @@ pinned() {
   else
     bad "no build is Deployed"
   fi
+  for name in $(held_versions); do
+    note "$name is held $(held_since "$name"). The mini does not take it by itself. To clear the hold: $(clears_hold "$name")"
+  done
   while read -r name version sum url <&3; do
     [[ -n $name ]] || continue
     if [[ $name == "$RESET_TOOL_NAME" ]]; then

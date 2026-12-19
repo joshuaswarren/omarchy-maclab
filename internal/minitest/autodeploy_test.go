@@ -49,7 +49,14 @@ func autoDeployed(t *testing.T) (*mini, *github) {
 	if err := os.Symlink("builds/v0.2.22", m.path("usr/local/lab/current")); err != nil {
 		t.Fatal(err)
 	}
-	g := &github{tag: "v0.2.22", etag: `W/"one"`}
+	return m, m.github("v0.2.22")
+}
+
+// github starts a GitHub whose latest Lab release is tag, and has the mini
+// ask it.
+func (m *mini) github(tag string) *github {
+	m.t.Helper()
+	g := &github{tag: tag, etag: `W/"one"`}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
 		defer g.mu.Unlock()
@@ -89,9 +96,9 @@ func autoDeployed(t *testing.T) (*mini, *github) {
 			w.WriteHeader(status)
 		}
 	}))
-	t.Cleanup(srv.Close)
+	m.t.Cleanup(srv.Close)
 	m.env = append(m.env, "LAB_RELEASES_LATEST="+srv.URL+"/repos/omacom/omarchy-maclab/releases/latest")
-	return m, g
+	return g
 }
 
 func (m *mini) autoDeploys() []string {
@@ -159,8 +166,10 @@ func TestTheAutoDeployDeploysNothingForTheReleaseThatRuns(t *testing.T) {
 	}
 }
 
-// A Deploy that failed leaves the older build running: the 304 that follows
-// still names the newer release, which is tried again.
+// A Deploy that did not go on (jobs still ran after its wait, the download
+// failed) leaves the older build running and holds nothing: the 304 that
+// follows still names the newer release, which is tried again. A release
+// whose Deploy failed its check is held, and is not: holds_test.go.
 func TestTheAutoDeployTriesANewReleaseAgainAfterA304(t *testing.T) {
 	m, g := autoDeployed(t)
 	g.set(func(g *github) { g.tag, g.etag = "v0.2.23", `W/"two"` })

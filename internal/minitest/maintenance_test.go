@@ -657,6 +657,40 @@ func TestTheMaintenanceRunDeploysANewerLabRelease(t *testing.T) {
 	}
 }
 
+// A held release is not the Maintenance run's to take either: with no
+// --deploy it Deploys nothing and says why in the report. The release the
+// owner names is the owner's word, held or not.
+func TestTheMaintenanceRunDoesNotDeployAHeldRelease(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name         string
+		args         []string
+		deploy, said string
+	}{
+		{"the latest is held", nil, "", "Lab release: the latest, v0.2.0, is held since 2026-01-02T03:04:05Z: its Deploy failed its check. v0.2.0-rc.1 stays. To clear the hold: sudo "},
+		{"the owner named it", []string{"--deploy", "v0.2.0"}, "deploy v0.2.0\n", "Lab release: v0.2.0 is Deployed; running its set-up"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			r := maintained(t)
+			r.hold("v0.2.0", "its Deploy failed its check")
+			r.went(c.args...)
+			r.latest("v0.2.0")
+			os.Remove(r.log)
+
+			out := r.went("--after-restart")
+
+			calls := r.calls()
+			if c.deploy == "" && strings.Contains(calls, "deploy ") || c.deploy != "" && !strings.Contains(calls, c.deploy) {
+				t.Errorf("want the Deploy %q:\n%s", c.deploy, calls)
+			}
+			if !strings.Contains(r.report(), c.said) {
+				t.Errorf("the report lacks %q:\n%s", c.said, out)
+			}
+		})
+	}
+}
+
 func TestAFailedDeployOrPortCheckEndsTheRunAsWrong(t *testing.T) {
 	t.Parallel()
 	r := maintained(t)

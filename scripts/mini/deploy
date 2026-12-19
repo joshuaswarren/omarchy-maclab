@@ -2,6 +2,9 @@
 # Deploy a Lab release on the mini:
 #
 #   sudo scripts/mini/deploy [--dry-run] [--from URL] [--wait MINUTES] vX.Y.Z[-rc.N]
+#   sudo scripts/mini/deploy --rollback [--dry-run] [--wait MINUTES] vX.Y.Z[-rc.N]
+#   scripts/mini/deploy --holds
+#   sudo scripts/mini/deploy [--dry-run] --clear-hold vX.Y.Z[-rc.N]
 #
 # In this order:
 #
@@ -34,6 +37,19 @@
 # tunnel is restarted only when the build brings other routes. Needs only
 # what macOS has.
 #
+# --rollback goes back to an earlier version whose build the mini still
+# keeps: steps 1 and 2 are left out, nothing is downloaded, and the rest is
+# the same Deploy, what it does to the databases included. A version the
+# mini keeps no build of is refused. When its check fails the version that
+# ran runs again, and the earlier build stays.
+#
+# A held version is one the mini does not take by itself: the auto-deploy
+# and the Maintenance run pass it by, each saying why. --rollback holds the
+# version it went back from, and a Deploy whose check fails holds the
+# version that failed. A newer release than a held one is taken as usual.
+# A hold lasts until the owner clears it; a Deploy by hand of a held version
+# goes on, and its hold stays.
+#
 #   --dry-run       download and check the bundle, then say what would change
 #   --from URL      where the two files are, instead of that tag's GitHub
 #                   Release: https://..., or file:///a/folder on this machine
@@ -41,30 +57,73 @@
 #                   that the Deploy stops, with nothing switched
 #   --if-newer      only over an older release, as it runs once this Deploy
 #                   holds the mini: the auto-deploy's, which never goes back
+#   --rollback      go back to that earlier version from the build kept of
+#                   it, and hold the version left
+#   --holds         list the versions held, since when and why
+#   --clear-hold VERSION
+#                   that version is held no more
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/mini/lib.sh
 . "$here/lib.sh"
 
-usage() { sed -n '2,43p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,64p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 from=""
 tag=""
 wait=30
 if_newer=0
+rollback=0
+holds=0
+clear=""
 while (( $# )); do
   case "$1" in
     --dry-run) DRY=1 ;;
     --from) [[ $# -ge 2 ]] || usage; from="$2"; shift ;;
     --wait) [[ $# -ge 2 && $2 =~ ^[0-9]{1,4}$ ]] || usage; wait="$2"; shift ;;
     --if-newer) if_newer=1 ;;
+    --rollback) rollback=1 ;;
+    --holds) holds=1 ;;
+    --clear-hold) [[ $# -ge 2 ]] || usage; clear="$2"; shift ;;
     -h | --help) usage ;;
     -*) usage ;;
     *) [[ -z $tag ]] || usage; tag="$1" ;;
   esac
   shift
 done
+# --holds and --clear-hold are no Deploy, and take none of a Deploy's
+# options; going back downloads nothing and is never --if-newer.
+if (( holds )) || [[ -n $clear ]]; then
+  [[ -z $tag$from ]] || usage
+  (( ! rollback && ! if_newer )) || usage
+  (( ! holds )) || [[ -z $clear ]] || usage
+fi
+if (( rollback )); then
+  [[ -n $tag && -z $from ]] || usage
+  (( ! if_newer )) || usage
+fi
+if (( holds )); then
+  held="$(held_versions)"
+  [[ -n $held ]] || say "no version is held: the auto-deploy takes each newer Lab release"
+  for v in $held; do
+    say "$v is held $(held_since "$v"). To clear it: $(clears_hold "$v")"
+  done
+  exit 0
+fi
+if [[ -n $clear ]]; then
+  [[ $clear =~ $RELEASE_TAG ]] || fail "\"$clear\" is not a Lab release's tag: vX.Y.Z or vX.Y.Z-rc.N"
+  (( DRY )) || need_root
+  held="$(held_versions | tr '\n' ' ' | sed 's/ $//')"
+  [[ -n "$(held_since "$clear")" ]] || fail "$clear is not held: nothing was cleared. Held: ${held:-no version}"
+  if (( DRY )); then
+    say "would clear the hold on $clear, held $(held_since "$clear")"
+  else
+    rm -f "$HELD_VERSIONS/$clear"
+    say "$clear is held no more: the auto-deploy takes it at its next run when it is the latest Lab release and newer than what runs"
+  fi
+  exit 0
+fi
 [[ $tag != latest ]] || fail 'name an exact version, such as v0.2.0 or v0.2.0-rc.1: "latest" is never Deployed'
 [[ $tag =~ $RELEASE_TAG ]] || fail "\"$tag\" is not a Lab release's tag: vX.Y.Z or vX.Y.Z-rc.N"
 from="${from:-$RELEASE_URL/$tag}"
@@ -87,6 +146,8 @@ switching=0
 went_back=0
 # Set when Litestream ran as the Deploy began.
 litestream_ran=0
+# Set once labd of the new build was asked and failed its check.
+unwell=0
 # shellcheck disable=SC2317,SC2329
 cleanup() {
   local status=$? name
@@ -95,7 +156,7 @@ cleanup() {
     say "the Deploy of $tag stopped part-way (exit $status)"
     (set +e; way_back) || true
   elif (( status && announced )); then
-    (set +e; lift_drain; rm -rf "${LAB_BUILDS:?}/$tag"; tell "Deploy of $tag on the mini stopped before anything was switched: ${previous:-nothing} runs as before.") || true
+    (set +e; lift_drain; unpacked_goes; tell "Deploy of $tag on the mini stopped before anything was switched: ${previous:-nothing} runs as before.") || true
   fi
   (set +e; lift_drain) || true
   # A copy put beside a database and never renamed into place goes, whatever
@@ -128,6 +189,41 @@ trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+# unpacked_goes: the build this Deploy unpacked is removed, since it did not
+# come to run. The one --rollback went back to was here before, and stays.
+# shellcheck disable=SC2317,SC2329
+unpacked_goes() { (( rollback )) || rm -rf "${LAB_BUILDS:?}/$tag"; }
+
+# unread_by RUNS HELD: the words when the build of RUNS has an auto-deploy
+# from before versions were held, which reads no hold and takes HELD like
+# any other release; nothing otherwise.
+# shellcheck disable=SC2317,SC2329
+unread_by() {
+  local theirs="$LAB_BUILDS/$1/scripts/mini/auto-deploy"
+  [[ -f $theirs ]] || return 0
+  ! grep -q held_since "$theirs" || return 0
+  echo "$1 is from before versions were held: its own auto-deploy reads no hold, and takes $2 again at its next run. To keep $1, stop the auto-deploy: sudo launchctl bootout system/$AUTO_DEPLOY_LABEL"
+}
+
+# holding TAG WHY RUNS: TAG is held, for that reason, and the words for
+# "Agents", RUNS being the version that runs from here on, whose auto-deploy
+# is the one to read the hold. False, with other words, when the hold could
+# not be written.
+# shellcheck disable=SC2317,SC2329
+holding() {
+  local unread
+  if ! hold_version "$1" "$2"; then
+    echo " $1 could not be held ($HELD_VERSIONS): the auto-deploy takes it again at its next run."
+    return 1
+  fi
+  unread="$(unread_by "$3" "$1")"
+  if [[ -n $unread ]]; then
+    echo " $1 is held, but $unread"
+  else
+    echo " $1 is held: the auto-deploy does not take it again until the hold is cleared ($(clears_hold "$1")). It takes a newer release as usual."
+  fi
+}
 
 # running: the tag of the build labd runs from, or nothing.
 running() {
@@ -320,8 +416,14 @@ verify() {
 # back with it. It always ends the Deploy as failed.
 # shellcheck disable=SC2317,SC2329
 way_back() {
-  local lost="" name
+  local lost="" name held=""
   switching=0 announced=0
+  # A release that failed its check is held as the build before it comes
+  # back, or the auto-deploy, which runs from that build, takes it again.
+  # The earlier version --rollback named is not: the holds stay as they were.
+  if (( unwell && ! rollback )) && [[ -n $previous ]]; then
+    held="$(holding "$tag" "its Deploy failed its check" "$previous")" || true
+  fi
   if (( went_back )) && [[ -d $BEFORE_DEPLOY/$tag ]]; then
     # The copy this Deploy made of them is renamed back, not copied: a disk
     # that filled on the way does not stop it.
@@ -344,12 +446,12 @@ way_back() {
   fi
   if [[ -n $previous ]]; then
     switch_to "$previous"
-    rm -rf "${LAB_BUILDS:?}/$tag"
+    unpacked_goes
     if ! verify; then
-      tell "Deploy of $tag on the mini failed its check, and $previous, put back, does not answer either: the lab is Dark.$lost"
+      tell "Deploy of $tag on the mini failed its check, and $previous, put back, does not answer either: the lab is Dark.$lost$held"
       fail "$tag was not Deployed, and $previous, put back, does not answer either: the lab is Dark"
     fi
-    tell "Deploy of $tag on the mini failed its check: $previous is back and answers.$lost"
+    tell "Deploy of $tag on the mini failed its check: $previous is back and answers.$lost$held"
     fail "$tag was not Deployed: $previous is back and answers"
   fi
   stop_labd
@@ -419,6 +521,24 @@ decide() {
     going_back=1
   fi
 }
+# kept: with --rollback, a build runs, the version named is older than it,
+# and the mini still keeps that version's build.
+kept() {
+  local build="$LAB_BUILDS/$tag"
+  [[ -n $previous ]] || fail "no build runs on the mini, so there is none to go back from: nothing was changed. A Deploy of $tag is the way: leave --rollback out"
+  older "$tag" "$previous" || fail "$tag is not older than $previous, which runs, and --rollback only goes back: nothing was changed. A Deploy of $tag is the way: leave --rollback out"
+  [[ -d $build && ! -L $build ]] || fail "the mini keeps no build of $tag (it keeps $(builds_kept)): nothing was changed. A Deploy of $tag downloads it: leave --rollback out"
+}
+# builds_kept: the builds the mini keeps, as "A, B and C", or "none".
+builds_kept() {
+  local b out="" last=""
+  for b in "$LAB_BUILDS"/v*; do
+    [[ -d $b && ! -L $b ]] || continue
+    [[ -z $last ]] || out="${out:+$out, }$last"
+    last="${b##*/}"
+  done
+  echo "${out:+$out and }${last:-none}"
+}
 decide
 if [[ $previous == "$tag" ]]; then
   if verify; then
@@ -433,13 +553,17 @@ not_newer() {
 }
 ! not_newer || fail "$previous runs, and $tag is not newer: nothing was changed (--if-newer)"
 
-fetch "$from/$RELEASE_BUNDLE" "$work/$RELEASE_BUNDLE" || fail "could not download $from/$RELEASE_BUNDLE"
-fetch "$from/$RELEASE_BUNDLE.sig" "$work/$RELEASE_BUNDLE.sig" || fail "could not download $from/$RELEASE_BUNDLE.sig: a bundle with no signature is not installed"
-verified "$work/$RELEASE_BUNDLE" || fail "$RELEASE_BUNDLE does not match its signature by the release key pinned on this machine ($LAB_SIGNERS): nothing was changed"
-say "$RELEASE_BUNDLE matches its signature by the pinned release key"
+if (( rollback )); then
+  kept
+else
+  fetch "$from/$RELEASE_BUNDLE" "$work/$RELEASE_BUNDLE" || fail "could not download $from/$RELEASE_BUNDLE"
+  fetch "$from/$RELEASE_BUNDLE.sig" "$work/$RELEASE_BUNDLE.sig" || fail "could not download $from/$RELEASE_BUNDLE.sig: a bundle with no signature is not installed"
+  verified "$work/$RELEASE_BUNDLE" || fail "$RELEASE_BUNDLE does not match its signature by the release key pinned on this machine ($LAB_SIGNERS): nothing was changed"
+  say "$RELEASE_BUNDLE matches its signature by the pinned release key"
+fi
 
 if (( DRY )); then
-  stage="$work/unpacked"
+  (( rollback )) || stage="$work/unpacked"
 else
   no_planted_link
   no_link "$BEFORE_DEPLOY"
@@ -450,18 +574,30 @@ else
   decide
   [[ $previous != "$tag" ]] || fail "$tag became the running build while this Deploy downloaded it: nothing was changed"
   ! not_newer || fail "$previous became the running build while this Deploy downloaded $tag, which is not newer: nothing was changed (--if-newer)"
+  (( ! rollback )) || kept
   if loaded "$LITESTREAM_LABEL"; then litestream_ran=1; fi
   rm -rf "$LAB_BUILDS"/.incoming.*
-  stage="$LAB_BUILDS/.incoming.$$"
+  (( rollback )) || stage="$LAB_BUILDS/.incoming.$$"
 fi
-mkdir "$stage"
-tar -xpzf "$work/$RELEASE_BUNDLE" -C "$stage" --no-same-owner
-new="$stage/lab-server"
-[[ -f $new/VERSION ]] || fail "the bundle has no VERSION"
-[[ "$(<"$new/VERSION")" == "$tag" ]] || fail "the bundle is $(<"$new/VERSION"), not $tag: nothing was changed"
-[[ -x $new/bin/labd ]] || fail "the bundle has no bin/labd"
-[[ -f $new/deploy/$LABD_LABEL.plist ]] || fail "the bundle has no LaunchDaemon file for labd"
-[[ -f $new/deploy/cloudflared.yml ]] || fail "the bundle has no route file for the tunnel"
+if (( rollback )); then
+  new="$LAB_BUILDS/$tag"
+  what="the build kept of $tag"
+else
+  mkdir "$stage"
+  tar -xpzf "$work/$RELEASE_BUNDLE" -C "$stage" --no-same-owner
+  new="$stage/lab-server"
+  what="the bundle"
+fi
+[[ -f $new/VERSION ]] || fail "$what has no VERSION"
+[[ "$(<"$new/VERSION")" == "$tag" ]] || fail "$what is $(<"$new/VERSION"), not $tag: nothing was changed"
+[[ -x $new/bin/labd ]] || fail "$what has no bin/labd"
+[[ -f $new/deploy/$LABD_LABEL.plist ]] || fail "$what has no LaunchDaemon file for labd"
+[[ -f $new/deploy/cloudflared.yml ]] || fail "$what has no route file for the tunnel"
+if (( rollback )); then
+  # Said before the jobs are drained: the owner has that long to stop it.
+  unread="$(unread_by "$tag" "$previous")"
+  [[ -z $unread ]] || say "$unread"
+fi
 
 if tunnel_installed; then
   where="on its loopback port, on its socket and through the Front door"
@@ -470,7 +606,11 @@ else
 fi
 
 if (( DRY )); then
-  say "would unpack $tag to $LAB_BUILDS/$tag"
+  if (( rollback )); then
+    say "would go back to the build kept at $LAB_BUILDS/$tag: nothing is downloaded"
+  else
+    say "would unpack $tag to $LAB_BUILDS/$tag"
+  fi
   say "would tell \"Agents\" and drain jobs, waiting up to $wait minutes for those that run"
   say "would stop labd and copy $LAB_DATABASES to $BEFORE_DEPLOY/$tag"
   say "would switch $LAB_CURRENT from ${previous:-nothing} to $tag"
@@ -488,20 +628,30 @@ if (( DRY )); then
   if (( going_back )); then
     say "$previous says \"No way back.\": would put the databases back as they were before $previous, after the copy; what arrived since would be lost"
   fi
+  if (( rollback )) && [[ -z $unread ]]; then
+    say "would hold $previous: the auto-deploy would not take it again until the hold is cleared"
+  elif (( rollback )); then
+    say "would hold $previous, a hold the auto-deploy of $tag would not read"
+  fi
   exit 0
 fi
 
-chown -Rh "$ROOT_OWNER:$ROOT_GROUP" "$new"
-chmod -R ug-s,go-w "$new"
-rm -rf "${LAB_BUILDS:?}/$tag"
-mv "$new" "$LAB_BUILDS/$tag"
-say "unpacked $tag to $LAB_BUILDS/$tag"
+started="${previous:+, from $previous}"
+if (( rollback )); then
+  started=", going back from $previous to the build kept here"
+else
+  chown -Rh "$ROOT_OWNER:$ROOT_GROUP" "$new"
+  chmod -R ug-s,go-w "$new"
+  rm -rf "${LAB_BUILDS:?}/$tag"
+  mv "$new" "$LAB_BUILDS/$tag"
+  say "unpacked $tag to $LAB_BUILDS/$tag"
+fi
 
 announced=1
-tell "Deploy of $tag on the mini: started${previous:+, from $previous}. Jobs are drained, then the lab's services restart; the mini does not."
+tell "Deploy of $tag on the mini: started$started. Jobs are drained, then the lab's services restart; the mini does not."
 if ! drain_jobs "$wait"; then
   announced=0
-  rm -rf "${LAB_BUILDS:?}/$tag"
+  unpacked_goes
   tell "Deploy of $tag on the mini did not go on: $NOT_DRAINED. Nothing was switched, and jobs start again."
   fail "$NOT_DRAINED. Nothing was switched"
 fi
@@ -522,15 +672,25 @@ if verify; then
   switching=0
   went_back=0
   DRAINING=0
+  way="${previous:+ $previous is kept as the way back.}"
+  unheld=0
+  if (( rollback )); then
+    way=" It went back from $previous.$(holding "$previous" "a Deploy went back from it to $tag" "$tag")" || unheld=1
+  fi
   prune
   behind=""
   if [[ -n "$(builder_behind "$LAB_CURRENT")" ]]; then
     behind=" The Builder still runs the images it had: run sudo $LAB_CURRENT/scripts/mini/setup to build the Builder's new images and start it with them."
     builder_behind "$LAB_CURRENT" | while IFS= read -r line; do say "$line"; done
   fi
-  tell "Deployed $tag on the mini: labd answers $where; the Builder and the Out-of-band controller are as labd expects.${previous:+ $previous is kept as the way back.}$lost$behind"
+  tell "Deployed $tag on the mini: labd answers $where; the Builder and the Out-of-band controller are as labd expects.$way$lost$behind"
+  if (( unheld )); then
+    announced=0
+    fail "$tag runs, and $previous could not be held ($HELD_VERSIONS): the auto-deploy takes it again at its next run"
+  fi
   exit 0
 fi
 
 say "labd of $tag failed its check"
+unwell=1
 way_back

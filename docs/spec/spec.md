@@ -226,7 +226,7 @@ A job that ran under a Lease is never retried by labd itself. Jobs others queued
 | Runs as | Processes |
 |---|---|
 | the unprivileged `lab` account | labd, Litestream, the backup job, the Dead-man switch's ping, `cloudflared` |
-| root | the Out-of-band controller (`oobd`), the Builder (`lab-builder`), `tailscaled`, one LaunchDaemon that starts `container` before the Builder polls, and the auto-deploy, which Deploys each newer Lab release (it asks GitHub every five minutes without signing in: 12 of the 60 questions an hour GitHub allows the house's address; never during a Deploy or a Maintenance run) |
+| root | the Out-of-band controller (`oobd`), the Builder (`lab-builder`), `tailscaled`, one LaunchDaemon that starts `container` before the Builder polls, and the auto-deploy, which Deploys each newer Lab release that is not held (it asks GitHub every five minutes without signing in: 12 of the 60 questions an hour GitHub allows the house's address; never during a Deploy or a Maintenance run) |
 
 ("Operations bar"; "`container` without a login session")
 
@@ -703,7 +703,8 @@ Unchanged: the running agent, and `window`, `pause`, `open`, `notify`, `access`,
   - **What people see.** The Mac's record and My Macs say which lab-agent the lab put on the Mac, when, and whether it stayed; a Volunteer with job notices on is sent a Notice of it.
   - `lab agent-update <mac>` does it now, past the waiting, never past the trial; `sudo lab-agent update` at the Mac stays. labd keeps answering the lab-agents still out there: a Lab release adds to labd's API before a lab-agent uses the addition.
 - **Deploy.** One command the owner runs on the mini over SSH, naming an exact version (a Release candidate allowed, never "latest"): download the bundle and `.sig` with `curl` and check it against the release key pinned on the mini; unpack beside the running build; announce in "Agents" and drain jobs; snapshot both databases; switch and restart the lab's services, not the mini; verify labd locally and through the Front door, the Builder and the Out-of-band controller; report in "Agents". The first Deploy, in Preview before the name answers, is verified on labd locally only (decision S3).
-- **The way back** is a Deploy of the previous version, automatic when verification fails. The mini keeps the last three builds. A Lab release only adds to a database; one that cannot says "No way back.", and going back from it restores the snapshot and loses what arrived since.
+- **The way back** is a Deploy of the previous version, automatic when verification fails. The mini keeps the last three builds. A Lab release only adds to a database; one that cannot says "No way back.", and going back from it restores the snapshot and loses what arrived since. The owner goes back to an earlier version among those builds with `deploy --rollback`, through the same steps and with nothing downloaded.
+- **A held version** is one the mini does not take by itself. A release whose verification failed is held, and so is the version the owner went back from: the auto-deploy and the Maintenance run pass it by, saying why, and take a newer release as usual. The owner lists the holds and clears one with one command each; a Deploy by hand of a held version goes on.
 - `container` and macOS change only in a Maintenance run, which installs what the deployed Lab release pins; the Homebrew tools are checked and brought up to date in the same run (decision S10). A Deploy touches none of them.
 
 ("Repository layout and release pipeline"; "Hardening inside the lab")
@@ -756,7 +757,7 @@ The bar: the lab comes back from anything planned by itself, and from anything u
 - The host key before Unlock is the usual one. Only an Unlock over SSH leaves the mini with no login session.
 - **Power.** No UPS: the house battery (Sigenergy) stands in, and the lab does not read it. A hard power loss restarts the mini (`autorestart`), which waits for Unlock. `sleep 0`.
 - **Updates.** Nothing that restarts installs by itself: automatic macOS and Security Response installs are off; only XProtect and configuration data stay automatic.
-- **Maintenance run.** Started by the owner, monthly; security fixes within a week of release; a major macOS only after `container`, the reset tool and `tailscaled` are confirmed on it. It announces in "Agents", drains jobs, updates (the Homebrew tools among them, copied afresh into their root-owned folder with the previous copy kept: decisions S10 and S14), restarts with `fdesetup authrestart`, verifies every service, includes a Deploy when a newer Lab release exists, ends with the port status check, and reports. A weekly digest lists what is pending.
+- **Maintenance run.** Started by the owner, monthly; security fixes within a week of release; a major macOS only after `container`, the reset tool and `tailscaled` are confirmed on it. It announces in "Agents", drains jobs, updates (the Homebrew tools among them, copied afresh into their root-owned folder with the previous copy kept: decisions S10 and S14), restarts with `fdesetup authrestart`, verifies every service, includes a Deploy when a newer Lab release exists and is not held, ends with the port status check, and reports. A weekly digest lists what is pending.
 
 ("Operations bar"; "`container` without a login session"; "Operations leftovers"; "Repository layout and release pipeline"; "Out-of-band wiring")
 

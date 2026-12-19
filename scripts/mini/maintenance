@@ -30,7 +30,8 @@
 #      A tool that fails after its upgrade is switched back: its daemon runs
 #      the version of the previous copy again, and it is checked again;
 #   8. Deploys the Lab release named with --deploy, or the latest one when it
-#      is newer than what runs, and then runs that build's set-up;
+#      is newer than what runs and is not held (scripts/mini/deploy --holds),
+#      and then runs that build's set-up;
 #   9. checks each connected port with no reset (scripts/mini/ports);
 #  10. reports in "Agents". The report, with each tool's version before and
 #      after, is a file under /usr/local/lab/maintenance.
@@ -232,7 +233,7 @@ first_half() {
       fi
     done < <(updates)
     say "would restart the mini with fdesetup authrestart, which asks for the account's name and password"
-    say "after the restart, by itself: every service verified, each Homebrew tool by its own check and switched back to the previous copy if it fails after its upgrade, a Deploy when a newer Lab release exists, each port checked with no reset, the report in \"Agents\""
+    say "after the restart, by itself: every service verified, each Homebrew tool by its own check and switched back to the previous copy if it fails after its upgrade, a Deploy when a newer Lab release exists and is not held, each port checked with no reset, the report in \"Agents\""
     say "nothing was changed"
     exit 0
   fi
@@ -460,7 +461,7 @@ tools() {
 }
 
 lab_release() {
-  local want runs where
+  local want runs where held
   want="$(state deploy)"
   where="$(state from)"
   runs="$(basename "$(readlink "$LAB_CURRENT")")"
@@ -472,6 +473,11 @@ lab_release() {
     fi
     if ! newer "$want" "$runs"; then
       note "Lab release: $runs runs, and the latest is $want: nothing to Deploy"
+      return 0
+    fi
+    held="$(held_since "$want")"
+    if [[ -n $held ]]; then
+      note "Lab release: the latest, $want, is held $held. $runs stays. To clear the hold: $(clears_hold "$want")"
       return 0
     fi
   elif [[ $want == "$runs" ]]; then

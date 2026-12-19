@@ -445,6 +445,43 @@ lab_file() {
     fail "$LAB_OWNER could not write $1"
 }
 
+# The versions held, which the mini takes by itself no more: a file for each
+# in this folder, root's, named by the version, its one line saying since
+# when and why. A Deploy that goes back to an earlier version holds the one
+# it left, and a Deploy whose check fails holds the version that failed. Only
+# the owner clears a hold (scripts/mini/deploy --clear-hold). It is not the
+# auto-deploy's hold below, which is a pid's and ends with it.
+HELD_VERSIONS="$LAB_ROOT/held-versions"
+
+# held_since TAG: since when that version is held and why, in the words of
+# its file, or nothing when it is not held.
+held_since() {
+  local line=""
+  [[ $1 =~ $RELEASE_TAG && -f $HELD_VERSIONS/$1 ]] || return 0
+  IFS= read -r line < "$HELD_VERSIONS/$1" || true
+  echo "${line:-with no word of when or why}"
+}
+
+# held_versions: the versions held, one a line.
+held_versions() {
+  local f
+  for f in "$HELD_VERSIONS"/v*; do
+    [[ -f $f && ${f##*/} =~ $RELEASE_TAG ]] || continue
+    echo "${f##*/}"
+  done
+}
+
+# hold_version TAG WHY: that version is held from now on, for that reason.
+# One held already is held anew.
+hold_version() {
+  mkdir -p "$HELD_VERSIONS" &&
+    printf 'since %s: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$2" > "$HELD_VERSIONS/.$1.new" &&
+    mv -f "$HELD_VERSIONS/.$1.new" "$HELD_VERSIONS/$1"
+}
+
+# clears_hold TAG: the command that clears that version's hold.
+clears_hold() { echo "sudo $LAB_CURRENT/scripts/mini/deploy --clear-hold $1"; }
+
 # The auto-deploy's hold: a link to the pid of what holds it. The auto-deploy
 # holds it while it runs, and through the Deploy it hands over to, which is
 # the same process; the set-up while it replaces the auto-deploy's daemon,

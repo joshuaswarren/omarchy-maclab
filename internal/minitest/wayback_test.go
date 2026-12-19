@@ -106,4 +106,8 @@ func TestADeployCutOffAfterTheSwitchPutsThePreviousBuildBack(t *testing.T) {
 	if !strings.Contains(out.String(), good+" is back") {
 		t.Errorf("no word that %s is back:\n%s", good, out.String())
 	}
+	// Cut off is not a failed check: the release is not held.
+	if holds := m.holds(); !strings.Contains(holds, noHold) {
+		t.Errorf("a Deploy cut off left a hold:\n%s", holds)
+	}
 }
